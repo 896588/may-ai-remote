@@ -1,0 +1,37 @@
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class VirtualMonitorDevice {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DeviceInfo {
+        public int Size;
+        public Guid ClassGuid;
+        public uint Instance;
+        public IntPtr Reserved;
+    }
+    [DllImport("setupapi.dll", SetLastError=true)]
+    private static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid guid, IntPtr owner);
+    [DllImport("setupapi.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    private static extern bool SetupDiCreateDeviceInfo(IntPtr list, string name, ref Guid guid, string description, IntPtr owner, uint flags, ref DeviceInfo info);
+    [DllImport("setupapi.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    private static extern bool SetupDiSetDeviceRegistryProperty(IntPtr list, ref DeviceInfo info, uint property, byte[] data, uint length);
+    [DllImport("setupapi.dll", SetLastError=true)]
+    private static extern bool SetupDiCallClassInstaller(uint function, IntPtr list, ref DeviceInfo info);
+    [DllImport("setupapi.dll", SetLastError=true)]
+    private static extern bool SetupDiDestroyDeviceInfoList(IntPtr list);
+    public static void Register() {
+        Guid guid = new Guid("4d36e968-e325-11ce-bfc1-08002be10318");
+        IntPtr list = SetupDiCreateDeviceInfoList(ref guid, IntPtr.Zero);
+        if (list == new IntPtr(-1)) throw new Win32Exception();
+        try {
+            DeviceInfo info = new DeviceInfo { Size = Marshal.SizeOf(typeof(DeviceInfo)) };
+            if (!SetupDiCreateDeviceInfo(list, "Display", ref guid, null, IntPtr.Zero, 1, ref info)) throw new Win32Exception();
+            byte[] hardwareId = Encoding.Unicode.GetBytes("Root\\MttVDD\0\0");
+            if (!SetupDiSetDeviceRegistryProperty(list, ref info, 1, hardwareId, (uint)hardwareId.Length)) throw new Win32Exception();
+            if (!SetupDiCallClassInstaller(0x19, list, ref info)) throw new Win32Exception();
+        } finally {
+            SetupDiDestroyDeviceInfoList(list);
+        }
+    }
+}

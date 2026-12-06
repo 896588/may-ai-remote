@@ -1,0 +1,11 @@
+/bin/
+/obj/
+/engine-check/
+/loopback-smoke/
+/preview-*.png
+*.dpapi
+*.exe
+*.log
+*.msi
+*.pfx
+*.zip

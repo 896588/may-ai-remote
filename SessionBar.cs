@@ -1,0 +1,185 @@
+﻿using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+internal sealed class SessionBar : Form {
+    private readonly System.Windows.Forms.Timer watch = new System.Windows.Forms.Timer { Interval = 125 };
+    private readonly Process stream;
+    private readonly FlowLayoutPanel actions;
+    private readonly FlowLayoutPanel row;
+    private readonly bool showControls;
+    private readonly Button toggle;
+    private readonly ToolTip hint = new ToolTip();
+    private IntPtr streamWindow;
+    private bool expanded;
+    private DateTime pointerLeftAt;
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+
+    internal SessionBar(Process stream, Action goLocal, Action endSession, bool showControls = true, Func<Task<string>> openTasks = null) {
+        this.stream = stream;
+        this.showControls = showControls;
+        Text = "Điều khiển phiên";
+        Font = new Font("Segoe UI Semibold", 9);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        BackColor = Color.FromArgb(21, 31, 48);
+        row = new FlowLayoutPanel {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill, WrapContents = false,
+            BackColor = BackColor, Margin = Padding.Empty
+        };
+        toggle = MakeButton("");
+        toggle.AutoSize = false;
+        toggle.Width = 38;
+        toggle.Paint += delegate(object sender, PaintEventArgs args) {
+            float x = toggle.ClientSize.Width / 2f;
+            float y = toggle.ClientSize.Height / 2f;
+            float rise = expanded ? -2f : 2f;
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(toggle.ForeColor, 1.5f)) {
+                args.Graphics.DrawLines(pen, new[] { new PointF(x - 4, y - rise), new PointF(x, y + rise), new PointF(x + 4, y - rise) });
+            }
+        };
+        toggle.AccessibleName = "Mở thanh điều khiển phiên";
+        hint.SetToolTip(toggle, "Điều khiển phiên");
+        var local = MakeButton("Về máy này");
+        var end = MakeButton("Ngắt phiên");
+        end.ForeColor = Color.FromArgb(254, 202, 202);
+        actions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
+        actions.Controls.Add(local);
+        if (openTasks != null) {
+            var tasks = MakeButton("Tác vụ");
+            tasks.AccessibleName = "Mở Trình quản lý tác vụ trên máy kia";
+            hint.SetToolTip(tasks, tasks.AccessibleName);
+            tasks.Click += async delegate {
+                tasks.Enabled = false;
+                string result = await openTasks();
+                if (IsDisposed) return;
+                tasks.Enabled = true;
+                hint.Show(result, tasks, 0, tasks.Height, 3200);
+            };
+            actions.Controls.Add(tasks);
+        }
+        actions.Controls.Add(end);
+        toggle.Click += delegate { SetExpanded(!expanded); };
+        local.Click += delegate { goLocal(); };
+        end.Click += delegate { endSession(); };
+        row.Controls.Add(toggle);
+        row.Controls.Add(actions);
+        Controls.Add(row);
+        SetExpanded(false);
+        watch.Tick += delegate { TrackStream(); };
+        if (stream != null) watch.Start();
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams {
+        get {
+            var parameters = base.CreateParams;
+            parameters.ExStyle |= 0x08000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            return parameters;
+        }
+    }
+
+    protected override void Dispose(bool disposing) {
+        if (disposing) { watch.Dispose(); hint.Dispose(); }
+        base.Dispose(disposing);
+    }
+
+    protected override void OnSizeChanged(EventArgs e) {
+        base.OnSizeChanged(e);
+        if (Width <= 0 || Height <= 0) return;
+        int diameter = Math.Min(Height, Math.Min(Width, 12));
+        using (var outline = new GraphicsPath()) {
+            outline.AddLine(0, 0, Width, 0);
+            outline.AddArc(Width - diameter, Height - diameter, diameter, diameter, 0, 90);
+            outline.AddArc(0, Height - diameter, diameter, diameter, 90, 90);
+            outline.CloseFigure();
+            Region = new Region(outline);
+        }
+    }
+
+    private static Button MakeButton(string label) {
+        var button = new Button {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Text = label,
+            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(21, 31, 48), ForeColor = Color.FromArgb(226, 232, 240),
+            Margin = Padding.Empty, Padding = new Padding(5, 0, 5, 0), TabStop = false
+        };
+        button.FlatAppearance.BorderSize = 0;
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(42, 58, 79);
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(55, 74, 98);
+        return button;
+    }
+
+    private void TrackStream() {
+        if (stream.HasExited) { Hide(); watch.Stop(); return; }
+        IntPtr foreground = GetForegroundWindow();
+        uint pid;
+        GetWindowThreadProcessId(foreground, out pid);
+        if (pid != stream.Id || IsIconic(foreground)) {
+            if (Visible) { Hide(); SetExpanded(false); }
+            return;
+        }
+        streamWindow = foreground;
+        if (!showControls) return;
+        if (!Visible) Show();
+        SnapToStream();
+        if (!expanded || Bounds.Contains(Cursor.Position)) { pointerLeftAt = DateTime.MinValue; return; }
+        if (pointerLeftAt == DateTime.MinValue) pointerLeftAt = DateTime.UtcNow;
+        else if (DateTime.UtcNow - pointerLeftAt >= TimeSpan.FromMilliseconds(450)) SetExpanded(false);
+    }
+
+    internal void SetExpanded(bool value) {
+        expanded = value;
+        actions.Visible = value;
+        toggle.Height = (value ? 28 : 19) * DeviceDpi / 96;
+        toggle.Invalidate();
+        row.Padding = value ? new Padding(3) : Padding.Empty;
+        toggle.AccessibleName = value ? "Thu thanh điều khiển" : "Mở thanh điều khiển phiên";
+        pointerLeftAt = DateTime.MinValue;
+        PerformLayout();
+        SnapToStream();
+    }
+
+    private void SnapToStream() {
+        if (streamWindow == IntPtr.Zero) return;
+        Rectangle region = Screen.FromHandle(streamWindow).Bounds;
+        Point target = new Point(region.Left + Math.Max(0, (region.Width - Width) / 2), region.Top);
+        if (target != Location) Location = target;
+    }
+
+    internal bool GoLocal() {
+        if (!OwnsStreamWindow()) return false;
+        Hide();
+        return ShowWindowAsync(streamWindow, 6); // SW_MINIMIZE
+    }
+
+    internal bool ReturnToStream() {
+        if (!OwnsStreamWindow()) return false;
+        if (IsIconic(streamWindow)) ShowWindowAsync(streamWindow, 9); // SW_RESTORE
+        SetForegroundWindow(streamWindow);
+        return true;
+    }
+
+    private bool OwnsStreamWindow() {
+        uint process;
+        return stream != null && !stream.HasExited && IsWindow(streamWindow) &&
+            GetWindowThreadProcessId(streamWindow, out process) != 0 && process == stream.Id;
+    }
+}
