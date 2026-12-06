@@ -155,6 +155,12 @@ try {
             'system_tray = disabled'
             'wan_encryption_mode = 2'
         )
+        # Intel-only hosts: use Quick Sync directly with a faster preset than the default medium; measure before/after (PLAN-0.5.md).
+        $gpus=@(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Virtual Display|Basic Display|Remote' } | ForEach-Object Name)
+        if($gpus -and !($gpus | Where-Object { $_ -notmatch 'Intel' })){
+            $config+='encoder = quicksync'
+            $config+='qsv_preset = faster'
+        }
         $keys=$config | ForEach-Object {($_ -split '=',2)[0].Trim()}
         $preserved=Get-Content -LiteralPath $sunConf -ErrorAction SilentlyContinue | Where-Object { (($_ -split '=',2)[0].Trim()) -notin ($keys + 'dd_manual_resolution') }
         @($preserved)+$config | Set-Content -LiteralPath $sunConf -Encoding ASCII
@@ -196,7 +202,7 @@ try {
     $uninstallKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MayAiRemote'
     New-Item -Path $uninstallKey -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name DisplayName -Value 'May AI Remote' -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $uninstallKey -Name DisplayVersion -Value '0.4.3' -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $uninstallKey -Name DisplayVersion -Value '0.5.0' -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name DisplayIcon -Value "$app,0" -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name InstallLocation -Value $AppDir -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name UninstallString -Value ('"'+$app+'" --uninstall') -PropertyType String -Force | Out-Null

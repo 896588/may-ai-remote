@@ -1,6 +1,6 @@
 ﻿# May AI Remote cho Windows x64
 
-Bản thử nghiệm 0.4.3 dùng cùng một bộ cài trên các máy Windows x64. Sau khi cài, mở May AI Remote từ Start. Mỗi máy có thể điều khiển máy khác hoặc nhận kết nối.
+Bản thử nghiệm 0.5.0 dùng cùng một bộ cài trên các máy Windows x64. Sau khi cài, mở May AI Remote từ Start. Mỗi máy có thể điều khiển máy khác hoặc nhận kết nối.
 
 ## Ghép hai máy Windows
 
@@ -21,11 +21,13 @@ Bản thử nghiệm 0.4.3 dùng cùng một bộ cài trên các máy Windows x
 - Từ bản 0.3.3, **Về máy này** trên thanh **Điều khiển** thu nhỏ stream. Nút **Về phiên** trong app mở lại stream đang chạy. **Ngắt phiên** kết thúc kết nối. Thanh này dùng chế độ toàn màn hình không viền để Windows vẽ được trên hình stream. Khi chơi game đang khóa chuột, dùng **Ctrl+Alt+Shift+Z** trước khi bấm nút trên thanh hoặc **Ctrl+Alt+Shift+D** để thu nhỏ thẳng. Tắt **Hiện thanh điều khiển trong phiên** trong Tùy chọn để dùng toàn màn hình độc quyền.
 - Bản 0.3.4 chỉ hiện một nút mũi tên khi thanh điều khiển thu gọn. Bấm mũi tên để mở các nút trong phiên. Thanh tự thu khi chuột rời khỏi nó.
 - Thanh điều khiển bám sát mép trên màn hình. Tay nắm khi thu gọn cao 19 điểm ảnh ở mức scale 100%. Nút **Tác vụ** mở Trình quản lý tác vụ trên máy đang điều khiển nếu cả hai dùng 0.4.1 và đã bật clipboard. Nút này gửi yêu cầu cố định và không mô phỏng Ctrl+Alt+Delete. Windows yêu cầu chính sách và quyền riêng cho chuỗi phím bảo mật đó.
-- Khi dùng EVKey trên cả hai máy, mở **Trợ giúp → Bàn phím → Sao chép đường dẫn Moonlight** trên máy điều khiển. Mở **EVKey → Loại trừ ứng dụng → …**, dán đường dẫn vào ô tên tệp rồi bấm **Thêm**. Bộ gõ trên máy này vẫn hoạt động trong các ứng dụng khác. Bộ gõ trên máy nhận xử lý tiếng Việt trong phiên. Nếu bộ gõ không có danh sách loại trừ, dùng chế độ E trên máy điều khiển khi gõ qua phiên.
-- Bản 0.3.4 bỏ qua thay đổi clipboard do chính tiến trình EVKey hoặc UniKey đứng tên, và kiểm tra lại nếu dữ liệu đổi trong lúc đọc. Bộ lọc áp dụng ở cả hai đầu khi nâng cấp cả hai máy. Các trường hợp bộ gõ không đứng tên clipboard vẫn cần kiểm tra trong phiên thật.
-- Từ bản 0.3.5, app chỉ gửi clipboard mới sau **Ctrl+C** hoặc **Ctrl+X**. Thay đổi clipboard khi gõ dấu và thao tác Copy bằng menu được giữ tại máy đang dùng. File chuyển sang máy bên kia được gửi dưới dạng bản sao. Cả hai máy cần bản 0.3.5 trở lên để đồng bộ clipboard. Cấu hình ghép đã lưu có thể dùng lại.
-- Clipboard tự bật với máy Windows đã ghép khi mở May AI Remote. App dùng mã ghép lưu bằng DPAPI của Windows. Sau khi ngắt video, clipboard vẫn dùng được khi ứng dụng còn chạy. File tải về được ghi trong Local AppData\MayAiRemote\Received rồi có thể dán trong Explorer. Mỗi lượt tối đa 16 file thường, tổng 128 MiB. App giới hạn tốc độ gửi file để giảm tranh băng thông với video.
-- Từ bản 0.4.2, nếu trạng thái Tailscale chưa hiện đường trực tiếp, app sẽ thử xác nhận lại đường truyền trước khi chuyển clipboard. Hai máy vẫn cần đi được đường trực tiếp.
+- **Gõ tiếng Việt (0.5.0).** Moonlight chỉ gửi phím thô nên chữ có dấu do EVKey/UniKey tạo ra trên máy điều khiển bị mất. Từ 0.5.0, khi cửa sổ phiên ở trước, chế độ **Làm việc** và bộ gõ kiểu EVKey/UniKey/OpenKey đang chạy, app gửi phím gõ chữ cùng chữ có dấu của bộ gõ sang máy đích qua kênh riêng đã ghép, đúng thứ tự, rồi máy đích gõ lại bằng Unicode. Tổ hợp có Ctrl, Alt hoặc Win (Ctrl+C, Alt+Tab, Ctrl+Alt+Shift+Q…) vẫn đi đường Moonlight. Tắt tùy chọn **Gõ tiếng Việt bằng bộ gõ máy này** trong **Hình ảnh** nếu muốn dùng bộ gõ trên máy đích; khi đó nên tắt bộ gõ máy điều khiển trong phiên (danh sách loại trừ của EVKey hoặc chế độ E). Chế độ **Chơi game** luôn gửi phím thô.
+- Không nên bật bộ gõ ở cả hai máy cùng lúc. App máy đích chạy quyền người dùng nên không gõ được chữ vào cửa sổ chạy quyền Administrator; với cửa sổ đó, dùng bộ gõ trên máy đích.
+- **Clipboard (0.5.0).** App theo dõi mọi thay đổi clipboard của Windows, không chỉ Ctrl+C: copy bằng chuột phải, menu, nút Copy, Explorer đều được gửi. Gửi được chữ Unicode, ảnh (Print Screen, ảnh trong trình duyệt), tệp và thư mục có thư mục con. Dữ liệu từ trình quản lý mật khẩu (đánh dấu không đưa vào lịch sử clipboard) và clipboard do EVKey/UniKey dùng tạm không được gửi.
+- Tệp nhận về nằm trong Local AppData\MayAiRemote\Received và được đặt sẵn vào clipboard khi nhận xong; dán bằng Ctrl+V trong Explorer. Tiến trình hiện ở biểu tượng khay và mục Clipboard. Một lần chép tối đa 16 GiB và 50.000 mục; trên 2 GB app hỏi trước (bấm thông báo hoặc mục **Gửi tệp lớn đang chờ** trên khay). Tốc độ gửi tệp giới hạn khoảng 12 MiB/s để video không giật. Liên kết tượng trưng (symlink, junction) được bỏ qua. Tên tệp Windows không cho phép bị từ chối ngay ở máy gửi.
+- Clipboard và kênh gõ chạy cả khi Tailscale đi qua relay: Tailscale đã mã hóa đầu cuối và mỗi kết nối đều xác thực bằng mã ghép. Chữ nhỏ vẫn đi ngay trong lúc đang chép tệp lớn.
+- Cả hai máy phải cùng lên 0.5.0 (giao thức MAI-CLIP-3). Mã ghép cũ dùng lại được, không cần ghép lại.
+- **Khay hệ thống (0.5.0).** Đóng cửa sổ chỉ ẩn app xuống khay; clipboard và kết nối vẫn chạy. Thoát hẳn bằng menu **Thoát** trên khay. Khi khởi động cùng Windows, app vào thẳng khay. Nhật ký ở Local AppData\MayAiRemote\Logs (mục **Nhật ký** trên khay), giữ 14 ngày.
 
 ## Điện thoại
 
@@ -47,10 +49,12 @@ Bản thử nghiệm 0.4.3 dùng cùng một bộ cài trên các máy Windows x
 2. Bật **Hiện FPS và độ trễ** để xem FPS nhận và FPS hiển thị trên cửa sổ phiên. Phím **Ctrl+Alt+Shift+S** bật hoặc tắt lớp số đo. Kết thúc hai phiên rồi mở **Thống kê** để so sánh FPS, khung bị mất, độ trễ mạng và thời gian giải mã. Các số này chưa bao gồm toàn bộ thời gian từ thao tác đến hình.
 3. Trong mỗi phiên, đổi cửa sổ bằng Alt+Tab, kiểm tra hình vừa màn laptop, rồi giữ phiên AI chạy trên cùng màn hình khi ngắt. Thử Ctrl+C/Ctrl+V chữ tiếng Việt và một file nhỏ ở cả hai chiều.
 4. Thử lại ngoài LAN khi laptop dùng mạng khác. Xác nhận app chọn route trực tiếp, hoặc từ chối phiên nếu route trực tiếp không có.
+5. Bản 0.5.0: làm theo danh sách thử tay trong PLAN-0.5.md mục 6 (gõ tiếng Việt khi bật và tắt EVKey, copy bằng chuột phải, thư mục, tệp khoảng 1 GB, ảnh, khởi động lại máy đích).
 
 ## Phần đã xác nhận và còn chờ
 
 - PC cài bộ stream có chữ ký thành công. Driver ảo hiện có vẫn hoạt động, và Windows chấp nhận 120, 165 Hz ở 2560×1600 và 1920×1200. Intel Quick Sync được engine phát hiện với H.264 và HEVC. API ghép PIN nội bộ xác thực bằng chứng chỉ được ghim.
+- Test tự động của 0.5.0 (loopback, không gõ phím thật): chữ Unicode có emoji, ảnh, thư mục lồng nhau có tên tiếng Việt và thư mục rỗng, tiến trình gửi/nhận, chữ nhỏ không phải chờ tệp 24 MiB đang gửi, kênh chỉ nhận chữ từ chối tệp, kênh gõ phím đúng thứ tự và từ chối mã sai, bộ định tuyến phím với bộ gõ Telex giả lập (ra "tiêng viêt đâ"), Ctrl+C và Alt+Tab không bị chặn, cấu trúc SendInput Unicode và cặp surrogate, chặn tên tệp nguy hiểm. Chưa thử trên hai máy thật.
 - Test tự động đi qua TCP loopback xác nhận chữ Unicode, tên và nội dung file, mã ghép không đúng bị từ chối, cấu hình stream 120/165 và cách phân tích số liệu phiên. Bài kiểm tra ghép clipboard riêng còn xác nhận PIN sai và gói file trong lượt ghép bị từ chối, rồi dùng chính mã được cấp để thử chữ và file theo cả hai hướng.
 - Moonlight chính thức ghép PIN với Sunshine và mở Desktop sống ở 2560×1600 trong môi trường kiểm thử riêng trên PC. Ở yêu cầu 120 FPS, Moonlight ghi nhận và render 76,84 FPS, thời gian decode trung bình 0,38 ms. Ở yêu cầu 165 FPS, kết quả là 66,85 FPS và 0,40 ms. Hai lượt mất 0,00% khung do mạng, với RTT loopback 1 ms. Màn hình ảo lúc đó chạy 120 Hz và PC vừa mã hóa vừa giải mã. Kết quả chưa đo trải nghiệm trên laptop hay trong game.
 - Bản 0.3.6 đã được thử đầu cuối trên laptop với hai mức FPS và copy/paste hai chiều, xem các lượt đo bên dưới. Alt+Tab, chơi game và kiểm thử ngoài LAN còn chờ. RustDesk vẫn có thể dùng để vào PC.

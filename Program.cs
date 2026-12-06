@@ -18,8 +18,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyVersion("0.4.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("0.4.3.0")]
+[assembly: System.Reflection.AssemblyVersion("0.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("0.5.0.0")]
 
 internal static class Program
 {
@@ -111,6 +111,10 @@ internal static class Program
 			return (!WindowsDisplay.VirtualPrimary()) ? 1 : 0;
 		}
 		SetProcessDpiAwarenessContext(new IntPtr(-4));
+		Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+		Application.ThreadException += (sender, e) => AppLog.Write("Unhandled UI error: " + e.Exception);
+		AppDomain.CurrentDomain.UnhandledException += (sender, e) => AppLog.Write("Fatal error: " + e.ExceptionObject);
+		TaskScheduler.UnobservedTaskException += (sender, e) => { AppLog.Write("Background task error: " + e.Exception.GetBaseException().Message); e.SetObserved(); };
 		Application.EnableVisualStyles();
 		Application.SetCompatibleTextRenderingDefault(false);
 #if LAYOUT_SMOKE
@@ -145,6 +149,8 @@ internal static class Program
 			bool createdNew;
 			using (new Mutex(true, "Local\\MayAiRemote.Window", out createdNew))
 			{
+				AppLog.Write("Start " + Application.ProductVersion + " (" + AppPaths.Role + ")" + (createdNew ? "" : ": another window already runs, handing over") + " args: " + string.Join(" ", args));
+				AppLog.Prune();
 				if (!createdNew)
 				{
 					if (!args.Contains("--host-background"))
@@ -157,6 +163,7 @@ internal static class Program
 				{
 					Application.Run(mainForm);
 				}
+				AppLog.Write("Exit.");
 			}
 		}
 		return 0;
@@ -272,50 +279,18 @@ internal static class Program
 			{
 				throw new Exception("Discovery did not return online Windows and mobile devices across user accounts.");
 			}
-			if (!RemoteWindow.IsCompositionProcess("EVKey64") || !RemoteWindow.IsCompositionProcess("unikeyNT") || RemoteWindow.IsCompositionProcess("notepad") || RemoteWindow.IsCompositionProcess("explorer"))
-			{
-				throw new Exception("Clipboard composition filtering changed ordinary copy behavior.");
-			}
-			VerifyCopyIntent();
-			Console.WriteLine("PASS: authenticated clipboard, Unicode, file integrity, invalid code rejection, variable resolution and 120/165 FPS profile arguments.");
+			BridgeTests.Run(text);
+			Console.WriteLine("PASS: authenticated clipboard (text, image, files, folders, progress, concurrency), typing bridge routing and injection, invalid code rejection and 120/165 FPS profile arguments.");
 			return 0;
 		}
 		catch (Exception ex2)
 		{
-			Console.Error.WriteLine(ex2.Message);
+			Console.Error.WriteLine(ex2.ToString());
 			return 1;
 		}
 		finally
 		{
 			Directory.Delete(text, true);
-		}
-	}
-
-	private static void VerifyCopyIntent()
-	{
-		CopyGate copyGate = new CopyGate();
-		long frequency = Stopwatch.Frequency;
-		if (copyGate.Ready(21u, frequency))
-		{
-			throw new Exception("Clipboard changes without a copy shortcut must remain local.");
-		}
-		copyGate.Arm(21u, frequency);
-		if (copyGate.Ready(21u, frequency + frequency / 10) || copyGate.Ready(22u, frequency + frequency / 5) || copyGate.Ready(23u, frequency + frequency / 4) || !copyGate.Ready(23u, frequency + frequency / 2))
-		{
-			throw new Exception("A copy must produce a new, stable clipboard sequence.");
-		}
-		copyGate.Cancel();
-		if (copyGate.Ready(24u, frequency + frequency / 2))
-		{
-			throw new Exception("The applied clipboard must not be echoed.");
-		}
-		copyGate.Arm(24u, 2 * frequency);
-		if (copyGate.Ready(25u, 3 * frequency) || copyGate.Pending)
-		{
-			throw new Exception("A stale copy shortcut must expire.");
-		}
-		using (new ClipboardCopyIntent(copyGate))
-		{
 		}
 	}
 }
@@ -332,6 +307,7 @@ internal sealed class SetupWindow : Form
 	internal SetupWindow()
 	{
 		Text = "Cài May AI Remote";
+		try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (ArgumentException) { }
 		Font = new Font("Segoe UI", 10f);
 		base.AutoScaleDimensions = new SizeF(96f, 96f);
 		base.AutoScaleMode = AutoScaleMode.Dpi;
@@ -462,8 +438,6 @@ internal sealed class RemoteWindow : Form
 		Visible = false
 	};
 
-	private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-
 	private readonly System.Windows.Forms.Timer routeWatch = new System.Windows.Forms.Timer();
 
 	private readonly System.Windows.Forms.Timer enrollmentTimeout = new System.Windows.Forms.Timer();
@@ -477,13 +451,22 @@ internal sealed class RemoteWindow : Form
 
 	private ClipboardLink enrollmentListener;
 
-	private readonly CopyGate copyGate = new CopyGate();
+	private ClipboardSync clipboardSync;
 
-	private ClipboardCopyIntent copyIntent;
+	private KeyboardBridge typingBridge;
 
-	private ClipItem queuedCopy;
+	private readonly CheckBox typingBridgeOption = new CheckBox
+	{
+		Text = "Gõ tiếng Việt bằng bộ gõ máy này (EVKey, UniKey)",
+		AutoSize = true,
+		Checked = true
+	};
 
-	private bool sending;
+	private NotifyIcon tray;
+
+	private ToolStripMenuItem trayLarge;
+
+	private bool exiting;
 
 	private DateTime lastTaskManagerRequest;
 
@@ -502,15 +485,6 @@ internal sealed class RemoteWindow : Form
 	private int routeMisses;
 
 	private readonly bool startMinimized;
-
-	[DllImport("user32.dll")]
-	private static extern uint GetClipboardSequenceNumber();
-
-	[DllImport("user32.dll")]
-	private static extern IntPtr GetClipboardOwner();
-
-	[DllImport("user32.dll")]
-	private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
 	internal RemoteWindow(bool background, EventWaitHandle wakeSignal, string layoutRole = null)
 	{
@@ -678,6 +652,15 @@ internal sealed class RemoteWindow : Form
 		settings.Controls.Add(Row("Mã hóa video", codec));
 		settings.Controls.Add(Row("Tốc độ bit (Mbps)", bitrate, stats));
 		settings.Controls.Add(Actions(showSessionBar));
+		settings.Controls.Add(Actions(typingBridgeOption));
+		settings.Controls.Add(new Label
+		{
+			Text = "Chế độ Làm việc: chữ do bộ gõ tạo ra được gửi thẳng sang máy đích. Chế độ Chơi game gửi phím thô.",
+			AutoSize = true,
+			MaximumSize = new Size(560, 0),
+			ForeColor = Color.FromArgb(80, 97, 110),
+			Margin = new Padding(3, 0, 0, 6)
+		});
 		Button incoming = new Button
 		{
 			Text = (flag ? "Máy được phép" : "Bật nhận kết nối"),
@@ -745,7 +728,7 @@ internal sealed class RemoteWindow : Form
 		button3.Click += delegate {
 			using (var support = new SupportWindow(SelectedTarget, () => moonlightPath)) {
 				support.ShowDialog(this);
-				if (support.RemovalStarted) Close();
+				if (support.RemovalStarted) ExitApp();
 			}
 		};
 		connection.Controls.Add(Actions(incoming, button2, button, button3));
@@ -763,13 +746,7 @@ internal sealed class RemoteWindow : Form
 		clipboardStatus.Text = "Clipboard tự bật sau khi ghép máy Windows.";
 		clipboardPage.Controls.Add(clipboardStatus);
 		var received = new Button { Text = "Mở thư mục nhận tệp", AutoSize = true };
-		received.Click += delegate {
-			try {
-				string folder = Path.Combine(AppPaths.Root, "Received");
-				Directory.CreateDirectory(folder);
-				using (Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })) { }
-			} catch (Exception ex) { status.Text = ex.GetBaseException().Message; }
-		};
+		received.Click += delegate { OpenFolder(Path.Combine(AppPaths.Root, "Received")); };
 		clipboardPage.Controls.Add(Actions(received));
 		status.Text = "Nhập tên Tailscale hoặc bấm Tìm máy.";
 		status.AutoSize = true;
@@ -777,8 +754,6 @@ internal sealed class RemoteWindow : Form
 		status.Margin = new Padding(0, 16, 0, 4);
 		status.ForeColor = Color.FromArgb(72, 89, 103);
 		tableLayoutPanel.Controls.Add(status);
-		timer.Interval = 45;
-		timer.Tick += PollClipboard;
 		routeWatch.Interval = 2000;
 		routeWatch.Tick += GuardRoute;
 		enrollmentTimeout.Interval = 120000;
@@ -797,9 +772,7 @@ internal sealed class RemoteWindow : Form
 		{
 			if (wake.WaitOne(0))
 			{
-				Show();
-				base.WindowState = FormWindowState.Normal;
-				Activate();
+				ShowFromTray();
 			}
 		};
 		base.Shown += delegate
@@ -811,28 +784,128 @@ internal sealed class RemoteWindow : Form
 			wakeWatch.Start();
 			if (layoutRole == null)
 			{
+				CreateTray();
+				try
+				{
+					clipboardSync = new ClipboardSync(this, () => link);
+					clipboardSync.Status += line => clipboardStatus.Text = line;
+					clipboardSync.Notify += (title, body) => Balloon(title, body);
+					clipboardSync.Progress += percent =>
+					{
+						if (tray != null) tray.Text = percent < 0 ? "May AI Remote" : "May AI Remote · đang chép " + percent + "%";
+						if (trayLarge != null) trayLarge.Visible = clipboardSync.HasPendingLarge;
+					};
+				}
+				catch (Exception ex)
+				{
+					AppLog.Write("Clipboard watcher: " + ex);
+					clipboardStatus.Text = ex.GetBaseException().Message;
+				}
 				StartClipboard();
 				clipboardWatch.Start();
 			}
-			if (startMinimized)
+			if (startMinimized && tray != null)
+			{
+				BeginInvoke((Action)Hide);
+			}
+			else if (startMinimized)
 			{
 				base.WindowState = FormWindowState.Minimized;
 			}
 		};
+		base.FormClosing += (sender, e) =>
+		{
+			if (!exiting && tray != null && e.CloseReason == CloseReason.UserClosing)
+			{
+				e.Cancel = true;
+				Hide();
+				Balloon("May AI Remote vẫn chạy", "App nằm dưới khay hệ thống để giữ clipboard và kết nối. Chọn Thoát trong menu khay để tắt hẳn.", true);
+			}
+		};
 		base.FormClosed += delegate
 		{
+			AppLog.Write("Main window closed.");
 			StopEnrollment();
 			StopSharing();
+			StopTypingBridge();
+			if (clipboardSync != null)
+			{
+				clipboardSync.Dispose();
+			}
+			if (tray != null)
+			{
+				tray.Visible = false;
+				tray.Dispose();
+			}
 			if (sessionBar != null)
 			{
 				sessionBar.Dispose();
 			}
-			timer.Dispose();
 			clipboardWatch.Dispose();
 			routeWatch.Dispose();
 			enrollmentTimeout.Dispose();
 			wakeWatch.Dispose();
 		};
+	}
+
+	private bool balloonShown;
+
+	private void CreateTray()
+	{
+		Icon icon = null;
+		try { icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (ArgumentException) { }
+		Icon = icon ?? SystemIcons.Application;
+		var menu = new ContextMenuStrip();
+		menu.Items.Add("Mở May AI Remote", null, delegate { ShowFromTray(); });
+		menu.Items.Add("Kết nối / về phiên", null, delegate { ShowFromTray(); desktop.PerformClick(); });
+		menu.Items.Add("Ngắt phiên", null, delegate { EndStream(); });
+		trayLarge = new ToolStripMenuItem("Gửi tệp lớn đang chờ", null, delegate { if (clipboardSync != null) clipboardSync.SendPendingLarge(); trayLarge.Visible = false; }) { Visible = false };
+		menu.Items.Add(trayLarge);
+		menu.Items.Add("Thư mục nhận tệp", null, delegate { OpenFolder(Path.Combine(AppPaths.Root, "Received")); });
+		menu.Items.Add("Nhật ký", null, delegate { OpenFolder(AppLog.Folder); });
+		menu.Items.Add(new ToolStripSeparator());
+		menu.Items.Add("Thoát", null, delegate { ExitApp(); });
+		tray = new NotifyIcon { Icon = Icon, Text = "May AI Remote", ContextMenuStrip = menu, Visible = true };
+		tray.DoubleClick += delegate { ShowFromTray(); };
+		tray.BalloonTipClicked += delegate
+		{
+			if (clipboardSync != null && clipboardSync.HasPendingLarge)
+			{
+				clipboardSync.SendPendingLarge();
+				trayLarge.Visible = false;
+			}
+		};
+	}
+
+	private void Balloon(string title, string text, bool once = false)
+	{
+		if (tray == null || (once && balloonShown)) return;
+		if (once) balloonShown = true;
+		if (clipboardSync != null && trayLarge != null) trayLarge.Visible = clipboardSync.HasPendingLarge;
+		tray.ShowBalloonTip(4000, title, text, ToolTipIcon.None);
+	}
+
+	private void ShowFromTray()
+	{
+		Show();
+		if (base.WindowState == FormWindowState.Minimized) base.WindowState = FormWindowState.Normal;
+		Activate();
+	}
+
+	private void ExitApp()
+	{
+		exiting = true;
+		Close();
+	}
+
+	private void OpenFolder(string folder)
+	{
+		try
+		{
+			Directory.CreateDirectory(folder);
+			using (Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })) { }
+		}
+		catch (Exception ex) { status.Text = ex.GetBaseException().Message; }
 	}
 
 	private static FlowLayoutPanel AddPage(TabControl tabs, string name)
@@ -940,6 +1013,8 @@ internal sealed class RemoteWindow : Form
 			desktop.Text = "Về phiên";
 			endSession.Visible = true;
 			UseClipboardPeer(target);
+			StartTypingBridge(game);
+			AppLog.Write("Session started: " + chosen + "@" + frameRate + ", " + (game ? "game" : "work") + ", route " + route);
 			status.Text = "Ctrl+Alt+Shift+D về máy này. Ctrl+Alt+Shift+Q ngắt phiên.";
 		}
 		catch (Exception ex)
@@ -1281,6 +1356,7 @@ internal sealed class RemoteWindow : Form
 		if (process == null || process.HasExited)
 		{
 			routeWatch.Stop();
+			StopTypingBridge();
 			if (link == null) clipboardTarget = null;
 			if (sessionBar != null)
 			{
@@ -1431,7 +1507,7 @@ internal sealed class RemoteWindow : Form
 	private void SaveVideoProfile(string target)
 	{
 		Directory.CreateDirectory(AppPaths.Root);
-		string[] contents = new string[8]
+		string[] contents = new string[9]
 		{
 			target,
 			resolution.Text.Trim(),
@@ -1440,7 +1516,8 @@ internal sealed class RemoteWindow : Form
 			(string)bitrate.SelectedItem,
 			stats.Checked.ToString(),
 			showSessionBar.Checked.ToString(),
-			(string)codec.SelectedItem
+			(string)codec.SelectedItem,
+			typingBridgeOption.Checked.ToString()
 		};
 		string text = Path.Combine(AppPaths.Root, "video-profile.txt");
 		string text2 = text + ".new";
@@ -1466,7 +1543,7 @@ internal sealed class RemoteWindow : Form
 		try
 		{
 			string[] array = File.ReadAllLines(path);
-			if (array.Length >= 6 && array.Length <= 8)
+			if (array.Length >= 6 && array.Length <= 9)
 			{
 				server.Text = array[0];
 				lastVideoTarget = array[0];
@@ -1485,9 +1562,13 @@ internal sealed class RemoteWindow : Form
 				{
 					showSessionBar.Checked = array[6] == "True";
 				}
-				if (array.Length == 8 && codec.Items.Contains(array[7]))
+				if (array.Length >= 8 && codec.Items.Contains(array[7]))
 				{
 					codec.SelectedItem = array[7];
+				}
+				if (array.Length == 9)
+				{
+					typingBridgeOption.Checked = array[8] != "False";
 				}
 			}
 		}
@@ -1532,7 +1613,7 @@ internal sealed class RemoteWindow : Form
 			{
 				if (base.IsDisposed)
 				{
-					return;
+					throw new IOException("App đang đóng.");
 				}
 				try
 				{
@@ -1549,14 +1630,32 @@ internal sealed class RemoteWindow : Form
 				{
 					throw new IOException("Không ghi được vào clipboard của phiên Windows.");
 				}
-		}, () => PrivateRoute.ConfirmClipboardDirect(other));
-			link = next;
-			clipboardPeer = other.ToString();
-			copyIntent = new ClipboardCopyIntent(copyGate);
+			});
+			// Tailscale already encrypts end to end and the link authenticates every connection,
+			// so clipboard and typing work on relayed routes too.
+			string peerAddress = other.ToString();
+			if (AppPaths.Role == "host" && IsApprovedPeer(peerAddress))
+			{
+				next.InputReceived = HostInjector.Apply;
+			}
+			int lastPercent = -1;
+			next.ReceiveProgress = (done, total) =>
+			{
+				int percent = total == 0 ? 100 : (int)(done * 100 / total);
+				if (percent == lastPercent || base.IsDisposed) return;
+				lastPercent = percent;
+				BeginInvoke((Action)delegate
+				{
+					clipboardStatus.Text = "Đang nhận tệp: " + percent + "% (" + ClipboardSync.Size(done) + " / " + ClipboardSync.Size(total) + ")";
+					if (tray != null) tray.Text = percent >= 100 ? "May AI Remote" : "May AI Remote · đang nhận " + percent + "%";
+				});
+			};
 			next.Start();
+			link = next;
+			clipboardPeer = peerAddress;
 			if (clipboardTarget != null) ClipboardEnrollment.Remember(clipboardPeer, profile[1]);
-			timer.Start();
-			clipboardStatus.Text = "Đã bật cho " + clipboardPeer + ". Dùng Ctrl+C và Ctrl+V để chuyển chữ hoặc tệp.";
+			AppLog.Write("Clipboard link up with " + clipboardPeer + (next.InputReceived != null ? " (accepts typing bridge)" : ""));
+			clipboardStatus.Text = "Đã bật cho " + clipboardPeer + ". Copy chữ, ảnh, tệp hoặc thư mục ở một máy rồi dán ở máy kia.";
 		}
 		catch (CryptographicException)
 		{
@@ -1566,28 +1665,51 @@ internal sealed class RemoteWindow : Form
 		catch (Exception ex)
 		{
 			StopSharing();
+			AppLog.Write("Clipboard start failed: " + ex.GetBaseException().Message);
 			clipboardStatus.Text = ex.GetBaseException().Message;
 		}
 	}
 
 	private void StopSharing()
 	{
-		timer.Stop();
-		copyGate.Cancel();
-		queuedCopy = null;
-		if (copyIntent != null)
-		{
-			copyIntent.Dispose();
-			copyIntent = null;
-		}
 		ClipboardLink clipboardLink = link;
 		link = null;
 		clipboardPeer = null;
 		if (clipboardLink != null)
 		{
 			clipboardLink.Dispose();
+			AppLog.Write("Clipboard link stopped.");
 		}
 		clipboardStatus.Text = "Clipboard tự bật sau khi ghép máy Windows.";
+	}
+
+	private void StartTypingBridge(bool game)
+	{
+		StopTypingBridge();
+		if (game || !typingBridgeOption.Checked) return;
+		Process stream = videoProcess;
+		int pid;
+		try { pid = stream.Id; } catch (InvalidOperationException) { return; }
+		try
+		{
+			typingBridge = new KeyboardBridge(() => clipboardPeer == videoPeer ? link : null, () => pid, () => typingBridgeOption.Checked);
+			typingBridge.Notice += text =>
+			{
+				try { BeginInvoke((Action)delegate { status.Text = text; }); } catch (InvalidOperationException) { }
+			};
+		}
+		catch (Exception ex)
+		{
+			AppLog.Write("Typing bridge start failed: " + ex.Message);
+			status.Text = ex.GetBaseException().Message;
+		}
+	}
+
+	private void StopTypingBridge()
+	{
+		KeyboardBridge bridge = typingBridge;
+		typingBridge = null;
+		if (bridge != null) bridge.Dispose();
 	}
 
 	private void ApplyClipboard(ClipboardLink session, ClipItem item)
@@ -1616,147 +1738,14 @@ internal sealed class RemoteWindow : Form
 				}
 			}
 			lastTaskManagerRequest = DateTime.UtcNow;
-		}
-		else
-		{
-			copyGate.Cancel();
-			if (item.Files != null)
-			{
-				StringCollection stringCollection = new StringCollection();
-				stringCollection.AddRange(item.Files);
-				Clipboard.SetFileDropList(stringCollection);
-			}
-			else if (string.IsNullOrEmpty(item.Text))
-			{
-				Clipboard.Clear();
-			}
-			else if (!String.Equals(Clipboard.GetText(TextDataFormat.UnicodeText), item.Text, StringComparison.Ordinal))
-			{
-				Clipboard.SetText(item.Text, TextDataFormat.UnicodeText);
-			}
-			status.Text = ((item.Files == null) ? "Đã nhận chữ. Dùng Ctrl+V để dán." : "Đã nhận file. Dùng Ctrl+V trong Explorer.");
-		}
-	}
-
-	private async void PollClipboard(object sender, EventArgs e)
-	{
-		if (link == null || !copyGate.Pending)
-		{
 			return;
 		}
-		uint seq = GetClipboardSequenceNumber();
-		if (!copyGate.Ready(seq, Stopwatch.GetTimestamp()) || ClipboardOwnerIsComposing())
+		if (clipboardSync == null)
 		{
-			return;
+			throw new IOException("Clipboard của máy nhận chưa sẵn sàng.");
 		}
-		ClipItem item;
-		try
-		{
-			if (Clipboard.ContainsFileDropList())
-			{
-				item = new ClipItem
-				{
-					Files = Clipboard.GetFileDropList().Cast<string>().ToArray()
-				};
-			}
-			else
-			{
-				if (!Clipboard.ContainsText(TextDataFormat.UnicodeText))
-				{
-					copyGate.Cancel();
-					return;
-				}
-				item = new ClipItem
-				{
-					Text = Clipboard.GetText(TextDataFormat.UnicodeText)
-				};
-			}
-		}
-		catch (ExternalException)
-		{
-			return;
-		}
-		if (GetClipboardSequenceNumber() != seq)
-		{
-			return;
-		}
-		copyGate.Cancel();
-		queuedCopy = item;
-		if (sending)
-		{
-			return;
-		}
-		sending = true;
-		try
-		{
-			while (link != null && queuedCopy != null)
-			{
-				ClipboardLink session = link;
-				ClipItem payload = queuedCopy;
-				queuedCopy = null;
-				try
-				{
-					await Task.Run(delegate
-					{
-						session.Send(payload);
-					});
-					if (link == session)
-					{
-						status.Text = "Đã chuyển clipboard tới máy kia.";
-					}
-				}
-				catch (Exception ex2)
-				{
-					if (link == session)
-					{
-						status.Text = ex2.GetBaseException().Message;
-					}
-				}
-			}
-		}
-		finally
-		{
-			sending = false;
-		}
-	}
-
-	internal static bool IsCompositionProcess(string name)
-	{
-		return new string[6] { "EVKey", "EVKey32", "EVKey64", "UniKey", "UniKeyNT", "UniKeyNT64" }.Contains(name, StringComparer.OrdinalIgnoreCase);
-	}
-
-	private static bool ClipboardOwnerIsComposing()
-	{
-		IntPtr clipboardOwner = GetClipboardOwner();
-		if (clipboardOwner == IntPtr.Zero)
-		{
-			return false;
-		}
-		uint process;
-		GetWindowThreadProcessId(clipboardOwner, out process);
-		if (process == 0)
-		{
-			return false;
-		}
-		try
-		{
-			using (Process process2 = Process.GetProcessById((int)process))
-			{
-				return IsCompositionProcess(process2.ProcessName);
-			}
-		}
-		catch (ArgumentException)
-		{
-			return false;
-		}
-		catch (InvalidOperationException)
-		{
-			return false;
-		}
-		catch (Win32Exception)
-		{
-			return false;
-		}
+		clipboardSync.Apply(item);
+		status.Text = clipboardStatus.Text;
 	}
 }
 internal static class VideoClient

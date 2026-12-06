@@ -6,7 +6,7 @@ New-Item -ItemType Directory -Path $buildScratch | Out-Null
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:System.Web.Extensions.dll','/reference:System.Security.dll')
-    $sources = @('Program.cs','ClipboardLink.cs','ClipboardCopyIntent.cs','Runtime.cs','MobileWindow.cs','SupportWindow.cs','SessionBar.cs','ConnectionDialogs.cs')
+    $sources = @('Program.cs','ClipboardLink.cs','ClipboardSync.cs','TypingBridge.cs','BridgeTests.cs','Runtime.cs','MobileWindow.cs','SupportWindow.cs','SessionBar.cs','ConnectionDialogs.cs')
     $resources=@('Install.ps1','DisplayMode.ps1','DisplayPrimary.ps1','VirtualMonitorDevice.cs.txt','MobileAccess.ps1','Uninstall.ps1') | ForEach-Object { "/resource:$_,MayAiRemote.$_" }
     $selfTest = Join-Path $buildScratch 'MayAiRemote.SelfTest.exe'
     $enrollmentTest = Join-Path $buildScratch 'EnrollmentSmoke.exe'
@@ -18,7 +18,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Enrollment test build failed.' }
     & $enrollmentTest
     if ($LASTEXITCODE -ne 0) { throw 'Enrollment test failed.' }
-    & $compiler /nologo /langversion:5 /target:winexe /out:MayAiRemote.exe @refs @sources @resources
+    & $compiler /nologo /langversion:5 /target:winexe /win32icon:assets/app.ico /out:MayAiRemote.exe @refs @sources @resources
     if ($LASTEXITCODE -ne 0) { throw 'App build failed.' }
 } finally {
     Pop-Location
