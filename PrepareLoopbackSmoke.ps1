@@ -13,7 +13,7 @@ if($Action -eq 'prepare') {
     New-Item -ItemType Directory -Path $engine,$client,(Join-Path $engine 'config') -Force | Out-Null
     $installed=Join-Path $env:ProgramFiles 'Sunshine'
     foreach($item in 'sunshine.exe','zlib1.dll','assets'){Copy-Item -LiteralPath (Join-Path $installed $item) -Destination $engine -Recurse}
-    $app=Join-Path $PSScriptRoot 'MayAiRemote.exe'
+    $app=Join-Path $PSScriptRoot 'MayLink.exe'
     if(!(Test-Path -LiteralPath $app)){throw 'Run Build.ps1 before preparing the loopback test.'}
     $video=Join-Path $root 'video-package'
     $prepare=Start-Process -FilePath $app -ArgumentList ('--prepare-video "'+$video+'"') -WindowStyle Hidden -PassThru -Wait

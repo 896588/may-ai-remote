@@ -1,3 +1,5 @@
-# May AI Remote
+# Mây Link
 
-[Xem hướng dẫn cài đặt, ghép thiết bị và kết quả kiểm thử](H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md).
+Điều khiển máy Windows ở xa qua Tailscale, có màn hình ảo, clipboard chung và gõ tiếng Việt. Trước đây là May AI Remote.
+
+[Hướng dẫn cài đặt, sử dụng và kết quả kiểm thử](H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn.md) · [Kế hoạch và ghi chép phát hành](PLAN-0.5.md)

@@ -15,7 +15,7 @@ internal sealed class ClipItem {
     internal string Text;
     internal string[] Files;      // files and/or folders
     internal byte[] Image;        // PNG
-    internal bool OpenTaskManager;
+    internal string Action;       // remote action, see HostActions
 }
 
 // One keyboard event for the Unicode typing bridge.
@@ -47,7 +47,8 @@ internal sealed class ClipboardLink : IDisposable {
     private const int MaxConnections = 4;
     private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
     private static readonly byte[] Protocol = Encoding.ASCII.GetBytes("MAI-CLIP-3");
-    private const byte KindText = 1, KindFiles = 2, KindTaskManager = 3, KindImage = 4, KindInput = 5;
+    private const byte KindText = 1, KindFiles = 2, KindAction = 3, KindImage = 4, KindInput = 5;
+    private const int MaxAction = 1024;
     private readonly IPAddress local, peer;
     private readonly int port;
     private readonly byte[] token;
@@ -67,7 +68,7 @@ internal sealed class ClipboardLink : IDisposable {
     internal Action<InputFrame> InputReceived;
 
     internal ClipboardLink(IPAddress local, IPAddress peer, int port, byte[] token, string receiveRoot, Action<ClipItem> receive, Func<bool> directPath = null, bool receiveFiles = true) {
-        if (token == null || token.Length != 32) throw new ArgumentException("Mã ghép phải có 64 ký tự hex.");
+        if (token == null || token.Length != 32) throw new ArgumentException(L.T("err.code"));
         this.local = local; this.peer = peer; this.port = port;
         this.token = (byte[])token.Clone();
         this.receiveRoot = receiveRoot; this.receive = receive;
@@ -95,7 +96,7 @@ internal sealed class ClipboardLink : IDisposable {
     }
     internal static byte[] ParseCode(string s) {
         s = s.Trim();
-        if (s.Length != 64 || !s.All(Uri.IsHexDigit)) throw new ArgumentException("Mã ghép phải có 64 ký tự hex.");
+        if (s.Length != 64 || !s.All(Uri.IsHexDigit)) throw new ArgumentException(L.T("err.code"));
         var bytes = new byte[32];
         for (int n = 0; n < bytes.Length; n++) bytes[n] = Convert.ToByte(s.Substring(n * 2, 2), 16);
         return bytes;
@@ -149,7 +150,7 @@ internal sealed class ClipboardLink : IDisposable {
             catch (Exception error) {
                 if (item.Files != null) TryDeleteReceipt(item.Files);
                 if (error is IOException) throw;
-                throw new IOException("Máy nhận chưa áp dụng được dữ liệu.", error);
+                throw new IOException(L.T("err.link.apply"), error);
             }
             writer.Write((byte)1);
             writer.Flush();
@@ -164,7 +165,7 @@ internal sealed class ClipboardLink : IDisposable {
                 SendHello(reader, writer);
                 WriteItem(writer, item, progress);
                 writer.Flush();
-                if (reader.ReadByte() != 1) throw new IOException("Máy nhận chưa xác nhận dữ liệu.");
+                if (reader.ReadByte() != 1) throw new IOException(L.T("err.link.ack"));
             }
         }
     }
@@ -181,23 +182,23 @@ internal sealed class ClipboardLink : IDisposable {
             writer.Write(KindInput);
             writer.Flush();
             client.ReceiveTimeout = 5000;
-            if (reader.ReadByte() != 1) throw new IOException("Máy kia chưa cho phép máy này gõ phím qua kênh riêng.");
+            if (reader.ReadByte() != 1) throw new IOException(L.T("err.typing.refused"));
             client.ReceiveTimeout = 0;
             return new InputSender(client, writer);
         } catch { client.Close(); throw; }
     }
 
     private TcpClient Connect() {
-        if (stopped) throw new IOException("Kênh clipboard đã đóng.");
-        if (directPath != null && !directPath()) throw new IOException("Clipboard đang chờ đường truyền trực tiếp.");
+        if (stopped) throw new IOException(L.T("err.link.closed"));
+        if (directPath != null && !directPath()) throw new IOException(L.T("err.link.direct"));
         var client = new TcpClient(new IPEndPoint(local, 0));
         try {
             Configure(client);
-            if (!client.ConnectAsync(peer, port).Wait(5000)) throw new IOException("Không nối được tới app ở máy kia.");
+            if (!client.ConnectAsync(peer, port).Wait(5000)) throw new IOException(L.T("err.link.connect"));
             return client;
         } catch (AggregateException error) {
             client.Close();
-            throw new IOException("Không nối được tới app ở máy kia.", error.GetBaseException());
+            throw new IOException(L.T("err.link.connect"), error.GetBaseException());
         } catch { client.Close(); throw; }
     }
 
@@ -207,16 +208,16 @@ internal sealed class ClipboardLink : IDisposable {
         client.SendTimeout = 30000;
     }
     private void ReceiveHello(BinaryReader r, BinaryWriter w) {
-        if (!Equal(ReadBytes(r, Protocol.Length), Protocol)) throw new IOException("Giao thức không khớp.");
+        if (!Equal(ReadBytes(r, Protocol.Length), Protocol)) throw new IOException("Protocol mismatch.");
         byte[] sender = ReadBytes(r, 32), receiver = Nonce();
         w.Write(receiver); w.Write(Mac(0x52, sender, receiver)); w.Flush();
-        if (!Equal(ReadBytes(r, 32), Mac(0x53, sender, receiver))) throw new IOException("Mã ghép không đúng.");
+        if (!Equal(ReadBytes(r, 32), Mac(0x53, sender, receiver))) throw new IOException("Wrong pairing code.");
     }
     private void SendHello(BinaryReader r, BinaryWriter w) {
         byte[] sender = Nonce();
         w.Write(Protocol); w.Write(sender); w.Flush();
         byte[] receiver = ReadBytes(r, 32);
-        if (!Equal(ReadBytes(r, 32), Mac(0x52, sender, receiver))) throw new IOException("Mã ghép không đúng hoặc máy kia chưa cập nhật cùng phiên bản.");
+        if (!Equal(ReadBytes(r, 32), Mac(0x52, sender, receiver))) throw new IOException(L.T("err.link.code"));
         w.Write(Mac(0x53, sender, receiver)); w.Flush();
     }
     private byte[] Mac(byte role, byte[] a, byte[] b) {
@@ -240,12 +241,12 @@ internal sealed class ClipboardLink : IDisposable {
     }
     private static string ReadString(BinaryReader r, int max) {
         int length = r.ReadInt32();
-        if (length < 0 || length > max) throw new IOException("Dữ liệu vượt giới hạn.");
+        if (length < 0 || length > max) throw new IOException("Data over limit.");
         return Utf8.GetString(ReadBytes(r, length));
     }
     private static void WriteString(BinaryWriter w, string value, int max) {
         byte[] data = Utf8.GetBytes(value);
-        if (data.Length > max) throw new IOException("Dữ liệu vượt giới hạn.");
+        if (data.Length > max) throw new IOException("Data over limit.");
         w.Write(data.Length); w.Write(data);
     }
 
@@ -255,7 +256,7 @@ internal sealed class ClipboardLink : IDisposable {
         var sink = InputReceived;
         w.Write((byte)(sink == null ? 0 : 1));
         w.Flush();
-        if (sink == null) throw new IOException("Máy này không nhận gõ phím qua kênh riêng.");
+        if (sink == null) throw new IOException("Typing bridge not accepted on this machine.");
         client.ReceiveTimeout = 0;
         while (!stopped) {
             int op;
@@ -263,15 +264,15 @@ internal sealed class ClipboardLink : IDisposable {
             if (op == 0) continue; // keep-alive
             if (op == InputFrame.TextKind) {
                 int length = r.ReadUInt16();
-                if (length == 0 || length > MaxInputText) throw new IOException("Gói gõ phím không hợp lệ.");
+                if (length == 0 || length > MaxInputText) throw new IOException("Invalid typing frame.");
                 byte[] raw = ReadBytes(r, length * 2);
                 sink(InputFrame.Chars(Encoding.Unicode.GetString(raw)));
             } else if (op == InputFrame.KeyKind) {
                 ushort vk = r.ReadUInt16(), scan = r.ReadUInt16();
                 byte flags = r.ReadByte();
-                if (vk == 0 || vk > 0xFE || (flags & ~7) != 0) throw new IOException("Gói gõ phím không hợp lệ.");
+                if (vk == 0 || vk > 0xFE || (flags & ~7) != 0) throw new IOException("Invalid typing frame.");
                 sink(InputFrame.Key(vk, scan, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0));
-            } else throw new IOException("Gói gõ phím không hợp lệ.");
+            } else throw new IOException("Invalid typing frame.");
         }
     }
 
@@ -306,18 +307,18 @@ internal sealed class ClipboardLink : IDisposable {
             string path = raw.TrimEnd('\\', '/');
             var attributes = File.GetAttributes(path);
             string name = Path.GetFileName(path);
-            if (String.IsNullOrEmpty(name)) throw new IOException("Không gửi được cả ổ đĩa. Hãy chọn thư mục hoặc tệp.");
-            if (!names.Add(name)) throw new IOException("Có hai mục trùng tên: " + name);
+            if (String.IsNullOrEmpty(name)) throw new IOException(L.T("err.files.drive"));
+            if (!names.Add(name)) throw new IOException(L.F("err.files.duplicate", name));
             if ((attributes & FileAttributes.ReparsePoint) != 0) { skipped++; continue; }
             if ((attributes & FileAttributes.Directory) != 0) AddFolder(list, path, name, 1, ref total, ref skipped);
             else AddFile(list, path, name, ref total);
         }
-        if (list.Count == 0) throw new IOException("Không có tệp nào gửi được.");
+        if (list.Count == 0) throw new IOException(L.T("err.files.none"));
         return list;
     }
     private static void CheckName(string relative) {
         string name = relative.Substring(relative.LastIndexOf('/') + 1);
-        if (!ValidName(name)) throw new IOException("Tên không chép được giữa hai máy Windows: " + relative.Replace('/', Path.DirectorySeparatorChar));
+        if (!ValidName(name)) throw new IOException(L.F("err.files.name", relative.Replace('/', Path.DirectorySeparatorChar)));
     }
     private static void AddFile(List<Entry> list, string path, string relative, ref long total) {
         CheckName(relative);
@@ -327,7 +328,7 @@ internal sealed class ClipboardLink : IDisposable {
         Limit(list, total);
     }
     private static void AddFolder(List<Entry> list, string path, string relative, int depth, ref long total, ref int skipped) {
-        if (depth > MaxDepth) throw new IOException("Thư mục lồng quá sâu.");
+        if (depth > MaxDepth) throw new IOException(L.T("err.files.depth"));
         CheckName(relative);
         list.Add(new Entry { Source = path, Relative = relative, Directory = true });
         Limit(list, total);
@@ -340,14 +341,14 @@ internal sealed class ClipboardLink : IDisposable {
         }
     }
     private static void Limit(List<Entry> list, long total) {
-        if (list.Count > MaxEntries) throw new IOException("Quá " + MaxEntries + " tệp và thư mục trong một lần chép.");
-        if (total > MaxTotal) throw new IOException("Quá " + (MaxTotal >> 30) + " GiB trong một lần chép.");
+        if (list.Count > MaxEntries) throw new IOException(L.F("err.files.count", MaxEntries));
+        if (total > MaxTotal) throw new IOException(L.F("err.files.size", MaxTotal >> 30));
     }
 
     private void WriteItem(BinaryWriter w, ClipItem item, Action<long, long> progress) {
-        if (item.OpenTaskManager) { w.Write(KindTaskManager); return; }
+        if (item.Action != null) { w.Write(KindAction); WriteString(w, item.Action, MaxAction); return; }
         if (item.Image != null) {
-            if (item.Image.Length == 0 || item.Image.Length > MaxImage) throw new IOException("Ảnh vượt giới hạn 64 MiB.");
+            if (item.Image.Length == 0 || item.Image.Length > MaxImage) throw new IOException(L.T("err.image.size"));
             w.Write(KindImage); w.Write(item.Image.Length); w.Write(item.Image);
             return;
         }
@@ -366,7 +367,7 @@ internal sealed class ClipboardLink : IDisposable {
             w.Write(entry.Directory);
             if (entry.Directory) continue;
             using (var input = new FileStream(entry.Source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan)) {
-                if (input.Length != entry.Length) throw new IOException("Tệp đã thay đổi khi đang gửi: " + entry.Relative);
+                if (input.Length != entry.Length) throw new IOException(L.F("err.files.changed", entry.Relative));
                 w.Write(entry.Length);
                 CopyExactly(input, w.BaseStream, entry.Length, bytes => {
                     sent += bytes;
@@ -384,20 +385,20 @@ internal sealed class ClipboardLink : IDisposable {
 
     private ClipItem ReadItem(byte kind, BinaryReader r) {
         if (kind == KindText) return new ClipItem { Text = ReadString(r, MaxText) };
-        if (!receiveFiles) throw new IOException("Gói dữ liệu không hợp lệ.");
-        if (kind == KindTaskManager) return new ClipItem { OpenTaskManager = true };
+        if (!receiveFiles) throw new IOException("Invalid packet.");
+        if (kind == KindAction) return new ClipItem { Action = ReadString(r, MaxAction) };
         if (kind == KindImage) {
             int length = r.ReadInt32();
-            if (length <= 0 || length > MaxImage) throw new IOException("Ảnh vượt giới hạn.");
+            if (length <= 0 || length > MaxImage) throw new IOException("Image over limit.");
             return new ClipItem { Image = ReadBytes(r, length) };
         }
-        if (kind != KindFiles) throw new IOException("Gói dữ liệu không hợp lệ.");
+        if (kind != KindFiles) throw new IOException("Invalid packet.");
         int count = r.ReadInt32();
         long announced = r.ReadInt64();
-        if (count < 1 || count > MaxEntries || announced < 0 || announced > MaxTotal) throw new IOException("Gói dữ liệu không hợp lệ.");
+        if (count < 1 || count > MaxEntries || announced < 0 || announced > MaxTotal) throw new IOException("Invalid packet.");
         Directory.CreateDirectory(receiveRoot);
         long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(receiveRoot))).AvailableFreeSpace;
-        if (free - announced < 512L * 1024 * 1024) throw new IOException("Không đủ chỗ trống trên ổ đĩa để nhận tệp.");
+        if (free - announced < 512L * 1024 * 1024) throw new IOException(L.T("err.files.space"));
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
         string partial = Path.Combine(receiveRoot, stamp + ".partial");
         string receipt = Path.Combine(receiveRoot, stamp);
@@ -409,27 +410,27 @@ internal sealed class ClipboardLink : IDisposable {
             for (int i = 0; i < count; i++) {
                 string relative = ReadString(r, MaxNameBytes * 4);
                 string[] parts = relative.Split('/');
-                if (parts.Length > MaxDepth + 1 || parts.Any(p => !ValidName(p))) throw new IOException("Tên tệp không hợp lệ.");
+                if (parts.Length > MaxDepth + 1 || parts.Any(p => !ValidName(p))) throw new IOException("Invalid file name.");
                 string destination = Path.Combine(partial, Path.Combine(parts));
-                if (Path.Combine(receipt, Path.Combine(parts)).Length > MaxReceivedPath) throw new IOException("Đường dẫn quá dài: " + relative);
+                if (Path.Combine(receipt, Path.Combine(parts)).Length > MaxReceivedPath) throw new IOException(L.F("err.files.long", relative));
                 string parent = Path.GetDirectoryName(destination);
-                if (parts.Length > 1 && !Directory.Exists(parent)) throw new IOException("Thứ tự thư mục không hợp lệ.");
+                if (parts.Length > 1 && !Directory.Exists(parent)) throw new IOException("Invalid folder order.");
                 if (parts.Length == 1) top.Add(parts[0]);
                 bool folder = r.ReadBoolean();
                 if (folder) {
-                    if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Tên tệp trùng.");
+                    if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Duplicate file name.");
                     Directory.CreateDirectory(destination);
                     continue;
                 }
                 long length = r.ReadInt64();
-                if (length < 0 || length > announced - total) throw new IOException("Tệp vượt kích thước đã báo.");
+                if (length < 0 || length > announced - total) throw new IOException("File larger than announced.");
                 using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
                     CopyExactly(r.BaseStream, output, length, bytes => {
                         total += bytes;
                         if (progress != null && total - reported >= (4 << 20)) { reported = total; progress(total, announced); }
                     });
             }
-            if (total != announced) throw new IOException("Thiếu dữ liệu tệp.");
+            if (total != announced) throw new IOException("File data missing.");
             Directory.Move(partial, receipt);
             if (progress != null) progress(announced, announced);
             return new ClipItem { Files = top.Select(name => Path.Combine(receipt, name)).ToArray() };
@@ -481,7 +482,7 @@ internal sealed class InputSender : IDisposable {
 
     internal void Send(InputFrame frame) {
         lock (gate) {
-            if (closed) throw new IOException("Kênh gõ phím đã đóng.");
+            if (closed) throw new IOException(L.T("err.typing.closed"));
             try {
                 ClipboardLink.WriteInput(writer, frame);
                 writer.Flush();

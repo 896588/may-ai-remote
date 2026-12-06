@@ -12,45 +12,31 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
-internal static class AppPaths {
-    internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MayAiRemote");
-    internal static readonly string Install = Path.Combine(Root, "App");
-    internal static string Role {
-        get {
-            string path = Path.Combine(Install, "role.txt");
-            return File.Exists(path) ? File.ReadAllText(path).Trim() : "";
-        }
-    }
-    internal static bool UseCurrentDisplay {
-        get {
-            string path = Path.Combine(Install, "display-source.txt");
-            return File.Exists(path) && File.ReadAllText(path).Trim() == "current";
-        }
-    }
-}
-
 internal static class Installer {
     private static readonly string[] Files = {
         "Install.ps1", "DisplayMode.ps1", "DisplayPrimary.ps1", "VirtualMonitorDevice.cs.txt", "MobileAccess.ps1", "Uninstall.ps1"
     };
 
-    internal static int Run(string role, string cache, bool useCurrentDisplay = false) {
+    internal static int Run(string role, string cache, bool useCurrentDisplay = false, bool appOnly = false) {
         if (role != "host" && role != "client") throw new ArgumentException("Invalid installation role.");
+        Migration.Run(AppPaths.LegacyRoot, AppPaths.Root);
         Directory.CreateDirectory(AppPaths.Install);
-        string destination = Path.Combine(AppPaths.Install, "MayAiRemote.exe");
+        string destination = Path.Combine(AppPaths.Install, Brand.Exe);
         string current = Assembly.GetExecutingAssembly().Location;
         if (!String.Equals(current, destination, StringComparison.OrdinalIgnoreCase)) File.Copy(current, destination, true);
         foreach (string name in Files) {
-            using (Stream source = Assembly.GetExecutingAssembly().GetManifestResourceStream("MayAiRemote." + name)) {
+            using (Stream source = Assembly.GetExecutingAssembly().GetManifestResourceStream(Brand.Resource(name))) {
                 if (source == null) throw new IOException("Installer resource missing: " + name);
                 using (Stream target = File.Create(Path.Combine(AppPaths.Install, name))) source.CopyTo(target);
             }
         }
         string script = Path.Combine(AppPaths.Install, "Install.ps1");
         string args = "-NoProfile -ExecutionPolicy RemoteSigned -File " + Quote(script) +
-            " -Role " + role + " -AppDir " + Quote(AppPaths.Install);
+            " -Role " + role + " -AppDir " + Quote(AppPaths.Install) + " -Id " + Brand.Id + " -Name " + Quote(Brand.Name) +
+            " -Version " + Brand.Version + " -LegacyId " + Brand.LegacyId + " -LegacyName " + Quote(Brand.LegacyName);
         if (!String.IsNullOrEmpty(cache)) args += " -CacheDir " + Quote(Path.GetFullPath(cache));
         if (useCurrentDisplay) args += " -UseCurrentDisplay";
+        if (appOnly) args += " -AppOnly";
         string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
         using (Process p = Process.Start(new ProcessStartInfo(exe, args) {
             UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden
@@ -72,10 +58,10 @@ internal static class PrivateRoute {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
 
     internal static string ResolvePeer(string host) {
-        if (String.IsNullOrWhiteSpace(host)) throw new ArgumentException("Chọn thiết bị hoặc nhập địa chỉ máy đích.");
+        if (String.IsNullOrWhiteSpace(host)) throw new ArgumentException(L.T("route.select"));
         var tree = Json.DeserializeObject(Run("status --json", 5000)) as Dictionary<string, object>;
         if (tree == null || !(tree.ContainsKey("BackendState") && object.Equals(tree["BackendState"], "Running")))
-            throw new IOException("Mạng riêng chưa kết nối.");
+            throw new IOException(L.T("net.offline"));
         object peers;
         var map = tree.TryGetValue("Peer", out peers) ? peers as Dictionary<string, object> : null;
         if (map != null) foreach (var row in map.Values.OfType<Dictionary<string, object>>()) {
@@ -91,22 +77,22 @@ internal static class PrivateRoute {
                 if (IPAddress.TryParse(text, out address) && ClipboardLink.IsTailnet(address)) return address.ToString();
             }
         }
-        throw new IOException("Không tìm thấy máy đích trong mạng riêng.");
+        throw new IOException(L.T("route.notfound"));
     }
 
     internal static string RequireDirect(string peer) {
         IPAddress address;
         if (!IPAddress.TryParse(peer, out address) || !ClipboardLink.IsTailnet(address))
-            throw new IOException("Địa chỉ máy đích không thuộc mạng riêng.");
+            throw new IOException(L.T("route.outside"));
         string response = Run("ping --c 4 --timeout 2s " + address, 14000);
         string direct = response.Split('\n').LastOrDefault(line => DirectEndpoint.IsMatch(line));
-        if (direct == null) throw new IOException("Chưa có đường truyền trực tiếp. App chưa mở phiên qua relay.");
+        if (direct == null) throw new IOException(L.T("route.nodirect"));
         return direct.Trim();
     }
 
     internal static string EndpointOf(string result) {
         var match = DirectEndpoint.Match(result);
-        if (!match.Success) throw new IOException("Không đọc được điểm cuối của đường truyền trực tiếp.");
+        if (!match.Success) throw new IOException(L.T("route.endpoint"));
         return match.Groups["address"].Value;
     }
 
@@ -148,15 +134,15 @@ internal static class PrivateRoute {
     }
 
     private static string Run(string args, int timeout) {
-        if (!File.Exists(Executable)) throw new IOException("Thành phần mạng riêng chưa được cài.");
+        if (!File.Exists(Executable)) throw new IOException(L.T("net.missing"));
         using (Process p = Process.Start(new ProcessStartInfo(Executable, args) {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
         })) {
             var output = p.StandardOutput.ReadToEndAsync();
             var error = p.StandardError.ReadToEndAsync();
-            if (!p.WaitForExit(timeout)) { p.Kill(); throw new IOException("Mạng riêng không phản hồi."); }
+            if (!p.WaitForExit(timeout)) { p.Kill(); throw new IOException(L.T("net.timeout")); }
             if (p.ExitCode != 0 && args.StartsWith("status", StringComparison.Ordinal))
-                throw new IOException("Không đọc được trạng thái mạng riêng.");
+                throw new IOException(L.T("net.status"));
             return output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult();
         }
     }
@@ -167,7 +153,7 @@ internal sealed class RemoteDevice {
     internal string Address;
     internal string Platform;
     internal bool Online;
-    public override string ToString() { return Name + " · " + Platform + (Online ? "" : " · Ngoại tuyến"); }
+    public override string ToString() { return Name + " · " + Platform + (Online ? "" : L.T("device.offline")); }
 
     internal static List<RemoteDevice> ReadOnline(string json, bool includeOffline = false) {
         var tree = new JavaScriptSerializer().DeserializeObject(json) as Dictionary<string, object>;
@@ -208,46 +194,46 @@ internal static class LocalEngine {
     internal static string ApprovedMarker(string peer) {
         IPAddress address;
         if (!IPAddress.TryParse(peer, out address) || !ClipboardLink.IsTailnet(address))
-            throw new ArgumentException("Địa chỉ thiết bị không hợp lệ.");
+            throw new ArgumentException(L.T("device.invalid"));
         return Path.Combine(AppPaths.Install, "peer-" + address + ".allowed");
     }
 
     internal static string Approve(string pin, string peer) {
         if (!File.Exists(ApprovedMarker(peer)) || !PrivateRoute.Devices().Any(device => device.Address == peer))
-            throw new IOException("Hãy cho phép đúng thiết bị trước khi duyệt PIN.");
+            throw new IOException(L.T("pin.allow.first"));
         return ApproveExpected(pin, peer);
     }
 
     private static string ApproveExpected(string pin, string expected) {
-        if (!Regex.IsMatch(pin, @"^[0-9]{4}$")) throw new ArgumentException("PIN gồm 4 chữ số.");
+        if (!Regex.IsMatch(pin, @"^[0-9]{4}$")) throw new ArgumentException(L.T("pin.digits"));
         var auth = ReadAuthorization();
         byte[] pinned = ReadCertificate();
         object entries;
         var reply = Request("/api/pin", auth, pinned, null, null);
-        if (!reply.TryGetValue("pairings", out entries)) throw new IOException("Chưa có yêu cầu ghép video.");
+        if (!reply.TryGetValue("pairings", out entries)) throw new IOException(L.T("pin.none"));
         var list = entries as object[];
         var matches = (list ?? new object[0]).OfType<Dictionary<string, object>>().Where(row => {
             object addressValue;
             return row.TryGetValue("address", out addressValue) && (Object.Equals(addressValue, expected) || Object.Equals(addressValue, "::ffff:" + expected));
         }).ToArray();
-        if (matches.Length != 1) throw new IOException("Cần đúng một yêu cầu ghép đang chờ từ thiết bị đã chọn.");
+        if (matches.Length != 1) throw new IOException(L.T("pin.one"));
         var item = matches[0];
         object value;
         if (item == null || !item.TryGetValue("id", out value) || !Regex.IsMatch(Convert.ToString(value), @"^[a-fA-F0-9]{32}$"))
-            throw new IOException("Yêu cầu ghép video không hợp lệ.");
+            throw new IOException(L.T("pin.invalid.request"));
         object address;
-        if (!item.TryGetValue("address", out address)) throw new IOException("Thiếu địa chỉ máy đang ghép.");
+        if (!item.TryGetValue("address", out address)) throw new IOException(L.T("pin.noaddress"));
         string ip = Convert.ToString(address);
         if (ip != expected && ip != "::ffff:" + expected)
-            throw new IOException("PIN không đến từ thiết bị đã được chọn.");
+            throw new IOException(L.T("pin.wrong.device"));
         var response = Request("/api/csrf-token", auth, pinned, null, null);
         object csrf;
         if (!response.TryGetValue("csrf_token", out csrf) || String.IsNullOrEmpty(csrf as string))
-            throw new IOException("Máy chủ chưa cấp quyền duyệt PIN.");
-        var payload = new Dictionary<string, object> { { "pairing_id", value }, { "pin", pin }, { "name", "May AI Remote" } };
+            throw new IOException(L.T("pin.csrf"));
+        var payload = new Dictionary<string, object> { { "pairing_id", value }, { "pin", pin }, { "name", Brand.Name } };
         object status;
         if (!Request("/api/pin", auth, pinned, Json.Serialize(payload), (string)csrf).TryGetValue("status", out status) ||
-            !object.Equals(status, true)) throw new IOException("Máy chủ không chấp nhận PIN.");
+            !object.Equals(status, true)) throw new IOException(L.T("pin.rejected"));
         return ip.StartsWith("::ffff:", StringComparison.Ordinal) ? ip.Substring(7) : ip;
     }
 
@@ -265,7 +251,7 @@ internal static class LocalEngine {
         string path = Path.Combine(AppPaths.Install, "engine-password.dpapi");
         string encoded = File.ReadAllText(path).Trim();
         if (encoded.Length == 0 || encoded.Length % 2 != 0 || !encoded.All(Uri.IsHexDigit))
-            throw new IOException("Thiếu cấu hình máy chủ.");
+            throw new IOException(L.T("engine.config"));
         var encrypted = new byte[encoded.Length / 2];
         for (int i = 0; i < encrypted.Length; i++) encrypted[i] = Convert.ToByte(encoded.Substring(i * 2, 2), 16);
         byte[] clear = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
@@ -278,7 +264,7 @@ internal static class LocalEngine {
         string path = Path.Combine(AppPaths.Install, "engine-certificate.pem");
         string pem = File.ReadAllText(path);
         Match match = Regex.Match(pem, @"-----BEGIN CERTIFICATE-----\s*(.*?)\s*-----END CERTIFICATE-----", RegexOptions.Singleline);
-        if (!match.Success) throw new IOException("Không đọc được chứng chỉ của máy chủ nội bộ.");
+        if (!match.Success) throw new IOException(L.T("engine.cert"));
         return Convert.FromBase64String(match.Groups[1].Value);
     }
 
@@ -320,7 +306,7 @@ internal static class ClipboardEnrollment {
     }
 
     internal static byte[] Key(string pin, IPAddress host, IPAddress controller) {
-        if (!Regex.IsMatch(pin, @"^[0-9]{4}$")) throw new ArgumentException("PIN ghép không hợp lệ.");
+        if (!Regex.IsMatch(pin, @"^[0-9]{4}$")) throw new ArgumentException(L.T("pin.invalid"));
         using (var hash = SHA256.Create())
             return hash.ComputeHash(Encoding.ASCII.GetBytes("MayAiRemote/clipboard-enrollment/v1|" + host + "|" + controller + "|" + pin));
     }
@@ -328,7 +314,7 @@ internal static class ClipboardEnrollment {
     internal static string Deliver(string pin, string peer) {
         var self = ClipboardLink.FindLocal();
         var controller = IPAddress.Parse(peer);
-        if (self == null || !ClipboardLink.IsTailnet(controller)) throw new IOException("Mạng riêng chưa sẵn sàng.");
+        if (self == null || !ClipboardLink.IsTailnet(controller)) throw new IOException(L.T("net.notready"));
         PrivateRoute.RequireDirect(peer);
         string code = ClipboardLink.NewCode();
         using (var enrollment = new ClipboardLink(self, controller, ClipboardLink.Port,
@@ -373,7 +359,7 @@ internal static class ClipboardEnrollment {
 
     private static string ProfilePath(string root, string peer) {
         IPAddress ip;
-        if (!IPAddress.TryParse(peer, out ip) || !ClipboardLink.IsTailnet(ip)) throw new ArgumentException("Địa chỉ thiết bị không hợp lệ.");
+        if (!IPAddress.TryParse(peer, out ip) || !ClipboardLink.IsTailnet(ip)) throw new ArgumentException(L.T("device.invalid"));
         return Path.Combine(root, "Peers", ip + ".dpapi");
     }
 
@@ -422,22 +408,22 @@ internal static class SessionMetrics {
 
     internal static string Compare(string log120, string log165) {
         var a = Parse(log120); var b = Parse(log165);
-        if (a == null || b == null) return "Chưa có số đo hoàn tất cho cả 120 và 165 FPS.";
+        if (a == null || b == null) return L.T("metrics.incomplete");
         if (Header(log120, "Requested FPS") != "120" || Header(log165, "Requested FPS") != "165")
-            return "Báo cáo cần đúng một phiên 120 và một phiên 165 FPS.";
+            return L.T("metrics.need.pair");
         bool same = Comparable(log120, log165);
         string verdict = same ?
-            "Cùng độ phân giải, chế độ và lựa chọn tốc độ bit. Khi để tự động, tốc độ bit thực tế có thể khác. Dùng cùng cảnh để so." :
-            "Cài đặt khác nhau hoặc thiếu thông tin. Các số đo dưới đây chưa phải phép so sánh cùng điều kiện.";
-        var lines = new List<string> { verdict, "", "Chỉ số | Yêu cầu 120 FPS | Yêu cầu 165 FPS" };
+            L.T("metrics.same") :
+            L.T("metrics.different");
+        var lines = new List<string> { verdict, "", L.T("metrics.header") };
         foreach (var name in Labels) {
             string left, right;
-            if (!a.TryGetValue(name, out left)) left = "Không có số đo";
-            if (!b.TryGetValue(name, out right)) right = "Không có số đo";
+            if (!a.TryGetValue(name, out left)) left = L.T("metrics.none");
+            if (!b.TryGetValue(name, out right)) right = L.T("metrics.none");
             lines.Add(name + " | " + left + " | " + right);
         }
         if (Header(log120, "Route interruption").Length != 0 || Header(log165, "Route interruption").Length != 0)
-            lines.Add("Có phiên đã mất đường trực tiếp trong lúc đo.");
+            lines.Add(L.T("metrics.route.lost"));
         return String.Join(Environment.NewLine, lines);
     }
 
@@ -449,14 +435,21 @@ internal static class SessionMetrics {
     }
 
     internal static string ForDisplay(string report) {
-        var text = new[] {
-            "FPS nhận từ mạng", "FPS giải mã", "FPS hiển thị",
-            "Khung hình mất do kết nối", "Khung hình mất do dao động mạng",
-            "Thời gian xử lý ở máy chủ (thấp nhất/cao nhất/trung bình)", "Độ trễ mạng trung bình",
-            "Thời gian giải mã trung bình", "Thời gian chờ khung hình", "Thời gian hiển thị, gồm chờ V-Sync"
-        };
+        var text = Enumerable.Range(0, Labels.Length).Select(n => L.T("metrics.l" + n)).ToArray();
         for (int n = 0; n < Labels.Length; n++) report = report.Replace(Labels[n], text[n]);
-        return report.Replace("variance:", "dao động:");
+        return report.Replace("variance:", L.T("metrics.variance"));
+    }
+
+    // One line for the main window: rendered FPS, host processing and network latency of a finished session.
+    internal static string Summary(string log) {
+        var stats = Parse(log);
+        if (stats == null) return "";
+        string fps, host, network, size = Header(log, "Stream resolution"), asked = Header(log, "Requested FPS");
+        stats.TryGetValue(Labels[2], out fps);
+        stats.TryGetValue(Labels[5], out host);
+        stats.TryGetValue(Labels[6], out network);
+        if (host != null && host.Contains("/")) host = host.Substring(host.LastIndexOf('/') + 1);
+        return L.F("metrics.summary", fps ?? "-", host ?? "-", network ?? "-", size, asked);
     }
 
     internal static string Latest() {

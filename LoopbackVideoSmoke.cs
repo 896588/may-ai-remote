@@ -26,7 +26,7 @@ internal static class LoopbackVideoSmoke {
                 string name = "MayAiLayout_" + Guid.NewGuid().ToString("N");
                 desktop = CreateDesktop(name, null, IntPtr.Zero, 0, 0x01FF, IntPtr.Zero);
                 if (desktop == IntPtr.Zero) throw new IOException("Could not create isolated layout desktop.");
-                foreach (string role in new[] { "setup", "host", "host-video", "client", "clipboard", "support", "mobile", "display", "report", "session", "session-expanded" }) {
+                foreach (string role in new[] { "setup", "connect", "transfer", "settings", "devices", "help", "about", "access", "mobile", "display", "report", "session", "session-expanded", "connect-dark", "settings-dark", "transfer-dark" }) {
                     string output = Path.Combine(Path.GetFullPath(args[2]), "preview-" + role + ".png");
                     File.Delete(output);
                     using (var preview = StartInDesktop(Path.GetFullPath(args[1]), "--layout-preview " + role + " \"" + output + "\"", name)) {
@@ -34,6 +34,20 @@ internal static class LoopbackVideoSmoke {
                         if (!File.Exists(output)) throw new IOException("Layout preview failed for " + role + ".");
                     }
                 }
+                return 0;
+            }
+            if (args.Length == 3 && args[0] == "--app-smoke") {
+                // Starts the real app in the tray on a hidden desktop, checks it stays up, then stops it.
+                string name = "MayLinkApp_" + Guid.NewGuid().ToString("N");
+                desktop = CreateDesktop(name, null, IntPtr.Zero, 0, 0x01FF, IntPtr.Zero);
+                if (desktop == IntPtr.Zero) throw new IOException("Could not create isolated app desktop.");
+                using (var app = StartInDesktop(Path.GetFullPath(args[1]), "--background", name)) {
+                    Thread.Sleep(Int32.Parse(args[2]) * 1000);
+                    bool alive = !app.HasExited;
+                    Stop(app);
+                    if (!alive) throw new IOException("The app exited on its own, code " + app.ExitCode + ".");
+                }
+                Console.WriteLine("PASS: app stayed up in the tray on an isolated desktop.");
                 return 0;
             }
             if (args.Length != 1 && args.Length != 2 && args.Length != 5)

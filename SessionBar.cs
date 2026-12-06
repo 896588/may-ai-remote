@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -25,10 +25,10 @@ internal sealed class SessionBar : Form {
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
 
-    internal SessionBar(Process stream, Action goLocal, Action endSession, bool showControls = true, Func<Task<string>> openTasks = null) {
+    internal SessionBar(Process stream, Action goLocal, Action endSession, bool showControls = true, Func<Task<string>> openTasks = null, Action sendFiles = null) {
         this.stream = stream;
         this.showControls = showControls;
-        Text = "Điều khiển phiên";
+        Text = L.T("bar.title");
         Font = new Font("Segoe UI Semibold", 9);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -55,16 +55,16 @@ internal sealed class SessionBar : Form {
                 args.Graphics.DrawLines(pen, new[] { new PointF(x - 4, y - rise), new PointF(x, y + rise), new PointF(x + 4, y - rise) });
             }
         };
-        toggle.AccessibleName = "Mở thanh điều khiển phiên";
-        hint.SetToolTip(toggle, "Điều khiển phiên");
-        var local = MakeButton("Về máy này");
-        var end = MakeButton("Ngắt phiên");
+        toggle.AccessibleName = L.T("bar.open");
+        hint.SetToolTip(toggle, L.T("bar.title"));
+        var local = MakeButton(L.T("bar.local"));
+        var end = MakeButton(L.T("connect.end"));
         end.ForeColor = Color.FromArgb(254, 202, 202);
         actions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
         actions.Controls.Add(local);
         if (openTasks != null) {
-            var tasks = MakeButton("Tác vụ");
-            tasks.AccessibleName = "Mở Trình quản lý tác vụ trên máy kia";
+            var tasks = MakeButton(L.T("bar.tasks"));
+            tasks.AccessibleName = L.T("remote.taskmgr");
             hint.SetToolTip(tasks, tasks.AccessibleName);
             tasks.Click += async delegate {
                 tasks.Enabled = false;
@@ -74,6 +74,11 @@ internal sealed class SessionBar : Form {
                 hint.Show(result, tasks, 0, tasks.Height, 3200);
             };
             actions.Controls.Add(tasks);
+        }
+        if (sendFiles != null) {
+            var send = MakeButton(L.T("bar.send"));
+            send.Click += delegate { sendFiles(); };
+            actions.Controls.Add(send);
         }
         actions.Controls.Add(end);
         toggle.Click += delegate { SetExpanded(!expanded); };
@@ -151,7 +156,7 @@ internal sealed class SessionBar : Form {
         toggle.Height = (value ? 28 : 19) * DeviceDpi / 96;
         toggle.Invalidate();
         row.Padding = value ? new Padding(3) : Padding.Empty;
-        toggle.AccessibleName = value ? "Thu thanh điều khiển" : "Mở thanh điều khiển phiên";
+        toggle.AccessibleName = value ? L.T("bar.close") : L.T("bar.open");
         pointerLeftAt = DateTime.MinValue;
         PerformLayout();
         SnapToStream();

@@ -15,7 +15,6 @@ using System.Threading.Tasks;
 // Loopback only; nothing is typed into the real desktop.
 internal static class BridgeTests {
     internal static void Run(string root) {
-        AppLog.Folder = Path.Combine(root, "logs");
         try { RunAll(root); }
         catch { if (Directory.Exists(AppLog.Folder)) foreach (string f in Directory.GetFiles(AppLog.Folder)) Console.Error.WriteLine(File.ReadAllText(f)); throw; }
     }

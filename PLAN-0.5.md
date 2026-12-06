@@ -138,7 +138,7 @@ Thử tay trên hai máy (Tony):
 
 Đã kiểm trên laptop: toàn bộ test tự động trong `Build.ps1` qua loopback; vẽ mọi cửa sổ trên desktop cô lập; thử thật trên Windows 11 rằng hook cài sau được gọi trước và `CallNextHookEx` trả về đúng kết quả nuốt phím của hook cài trước (dùng phím F23/F24 không ảnh hưởng gì). Chưa thử trên hai máy, chưa thử với EVKey thật (EVKey chạy quyền Administrator, khác mức quyền với app).
 
-## 9. Cài đặt và quay lại
+## 9. Cài đặt và quay lại (0.5.0, không phát hành; xem mục 10 cho 0.6.0)
 
 Hai máy phải lên 0.5.0 cùng lúc vì giao thức clipboard đổi. Không cần ghép lại.
 
@@ -157,3 +157,61 @@ Quay lại 0.4.3:
 2. Chép `MayAiRemote-0.4.3.exe.bak` đè lại `MayAiRemote.exe`; chép `video-profile-0.4.3.txt` đè lại `video-profile.txt` (bản 0.4.3 bỏ qua tệp có 9 dòng mà 0.5.0 ghi).
 3. Nếu đã làm bước 6: chép lại `sunshine.conf` đã sao lưu và `Restart-Service SunshineService`.
 4. Thư mục `Logs` và các tệp trong `Received` để lại không ảnh hưởng.
+
+## 10. Bản 0.6.0 "Mây Link"
+
+0.5.0 không được cài lên máy nào; 0.6.0 gộp toàn bộ 0.5.0 và phần còn lại.
+
+### Đã làm
+
+- Đổi tên: tên hiển thị, exe (`MayLink.exe`, bộ cài `MayLink-Setup.exe`), thư mục `%LOCALAPPDATA%\MayLink`, mutex, khóa Run, mục gỡ cài đặt, lối tắt, quy tắc tường lửa. Tên và mã nằm ở `Brand.cs` (Build.ps1, bộ cài, bộ gỡ đọc từ đó). Nếu Tony chọn tên khác (Kề, Vươn) chỉ sửa `Brand.Name`; đổi cả `Brand.Id` thì cần thêm một bước chuyển dữ liệu như bước từ MayAiRemote.
+- Chuyển từ 0.4.x: tự chép cặp ghép, mã clipboard, quyền thiết bị, mật khẩu máy phát nội bộ, Moonlight, lịch sử phiên và cấu hình hình ảnh; thư mục cũ giữ nguyên. Bộ cài trên máy đã có bản cũ chỉ cập nhật phần app (`-AppOnly`), không đụng Sunshine, driver, sunshine.conf.
+- Giao diện mới: thanh điều hướng (Kết nối, Truyền tệp, Cài đặt, Thiết bị, Trợ giúp, Giới thiệu), sáng/tối theo Windows hoặc tự chọn, thanh tiêu đề tối, DPI cao. Chữ nằm trong `lang\vi.txt` và `lang\en.txt` (324 khóa), đổi ngôn ngữ ngay trong Cài đặt. Cửa sổ Trợ giúp cũ gộp vào trang Trợ giúp/Giới thiệu.
+- Tính năng: âm thanh máy đích phát ở máy này hoặc máy đích, tắt tiếng khi rời cửa sổ; chọn màn hình hiển thị phiên và độ phân giải theo màn đó; kiểu cửa sổ (không viền, độc quyền, cửa sổ); tự chỉnh màn hình ảo máy đích theo độ phân giải/FPS khi kết nối; chữ sắc nét 4:4:4; kéo thả tệp, chọn tệp/thư mục, nút Gửi tệp trên thanh phiên; kiểm tra cập nhật từ GitHub release (chỉ mở trang, không tự tải); khóa và khởi động lại máy đích; Wake-on-LAN (máy đích tự báo MAC sau khi nối); kiểm tra máy đích trực tuyến mỗi 15 giây; xuất nhật ký thành zip không chứa bí mật; chất lượng phiên gần nhất trên trang Kết nối; thông báo khi kết nối, ngắt, mất đường; bật/tắt khởi động cùng Windows.
+- Thao tác từ xa chỉ chạy khi máy đích đã cho phép máy điều khiển; danh sách thao tác cố định, có kiểm tra định dạng.
+
+### Đã kiểm (laptop, không đụng bản đang chạy)
+
+- `Build.ps1`: test tự động cũ và mới (hai tệp ngôn ngữ khớp khóa và số chỗ điền, mọi khóa dùng trong mã có trong tệp, chuyển dữ liệu không ghi đè và giữ thư mục cũ, nhập cấu hình cũ, đọc bản phát hành và so phiên bản, từ chối đường dẫn phát hành lạ, gói Wake-on-LAN, địa chỉ broadcast, zip nhật ký không có tệp .dpapi, danh sách thao tác từ xa từ chối lệnh lạ, tham số Moonlight mới), kiểm cú pháp 5 script PowerShell.
+- Vẽ mọi cửa sổ ở chế độ sáng và tối trên desktop cô lập.
+- Chạy thật `MayLink.exe --background` trên desktop cô lập 12 giây: tự chuyển 328 tệp từ thư mục MayAiRemote của laptop, giải mã được mã ghép DPAPI, thấy may-ai trực tuyến, ở yên trong khay. Clipboard không mở được cổng vì bản 0.4.3 đang chạy giữ cổng 21421 (đúng như dự kiến). Đã xóa thư mục thử `%LOCALAPPDATA%\MayLink` sau đó; bản đang chạy không bị đụng.
+
+### Chưa làm được hoặc giới hạn
+
+- Chọn màn hình của máy đích khi máy đích có nhiều màn: Sunshine phát một màn mỗi phiên, đổi màn phải sửa sunshine.conf và khởi động lại Sunshine; chưa làm.
+- Wake-on-LAN chỉ có tác dụng khi hai máy cùng LAN (gói broadcast không qua Internet hay Tailscale).
+- Kiểm tra cập nhật: kho `896588/may-ai-remote` đang riêng tư nên GitHub API trả 404; app báo "chưa có bản phát hành công khai". Cần kho công khai hoặc một kho phát hành công khai riêng.
+- Ctrl+Alt+Delete không gửi được (Windows giữ cho màn hình bảo mật); có nút Trình quản lý tác vụ và Khóa máy đích thay thế.
+- Bộ cài chưa ký mã (SmartScreen sẽ cảnh báo).
+- Số đo hình "sau" vẫn chưa có (cần phiên thật).
+
+### Cài (làm theo thứ tự)
+
+Hai máy phải cùng lên 0.6.0 (giao thức clipboard đổi). Tệp: `D:\Tools\may-ai-remote\MayLink-Setup.exe` (SHA-256 trong báo cáo). Không cần ghép lại.
+
+1. may-ai (qua phiên đang dùng): kiểm tra không có tiến trình `MayAiRemote` (lúc kiểm thì đang không chạy). Chép `MayLink-Setup.exe` sang, chạy, bấm **Cài đặt**, đồng ý UAC. Phiên không bị ngắt vì bộ cài chỉ cập nhật phần app. Mây Link mở và nằm ở khay.
+2. Laptop: ngắt phiên Moonlight, đóng cửa sổ May AI Remote (bản 0.4.3 thoát hẳn khi đóng). Chạy `MayLink-Setup.exe`, **Cài đặt**, đồng ý UAC. Mây Link mở; bấm **Kết nối**.
+3. Kiểm trên cả hai máy: trang Kết nối báo "Clipboard đã nối với …"; `%LOCALAPPDATA%\MayLink\Logs` có dòng "Clipboard link up".
+4. Tùy chọn (ngắt phiên vài giây): áp cấu hình QuickSync `faster` trên may-ai bằng **Thiết bị → Bật nhận kết nối** (chạy lại bước cài đầy đủ, tự sao lưu sunshine.conf thành `%LOCALAPPDATA%\MayLink\App\sunshine.conf.before-<thời gian>`, khởi động lại Sunshine).
+
+### Quay lại 0.4.3 (mỗi máy)
+
+1. Trong Mây Link: Cài đặt → bỏ chọn **Khởi động cùng Windows**, rồi khay → **Thoát**.
+2. Chạy `%LOCALAPPDATA%\MayAiRemote\App\MayAiRemote.exe` (dữ liệu cũ còn nguyên, quy tắc tường lửa cũ vẫn còn). Trên may-ai đặt lại tự chạy: `reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v MayAiRemote /d "\"%LOCALAPPDATA%\MayAiRemote\App\MayAiRemote.exe\" --host-background" /f`.
+3. Nếu đã làm bước 4 ở trên: chép `sunshine.conf.before-*` đè `C:\Program Files\Sunshine\config\sunshine.conf`, rồi `Restart-Service SunshineService` (PowerShell quyền Administrator).
+4. Lối tắt Start và mục gỡ cài đặt của bản cũ đã bị bộ cài mới gỡ; mở exe trực tiếp. Cặp ghép tạo mới sau khi lên 0.6.0 không có trong thư mục cũ.
+5. Khi đã ổn với 0.6.0 lâu dài: xóa `%LOCALAPPDATA%\MayAiRemote` bằng tay.
+
+### Danh sách Tony thử tay
+
+1. Cài theo thứ tự trên; mở Mây Link trên hai máy, thấy trạng thái trực tuyến và clipboard đã nối.
+2. Gõ tiếng Việt (EVKey bật trên laptop, chế độ Làm việc): "Tiếng Việt có dấu, đường ưu tiên", gõ nhanh, Backspace, Ctrl+Z, Ctrl+A, Shift+mũi tên, Alt+Tab. Tắt EVKey laptop, bật EVKey may-ai, gõ lại.
+3. Copy chữ bằng chuột phải ở mỗi máy, dán sang máy kia; Print Screen rồi dán vào Paint ở máy kia.
+4. Copy trong Explorer: 1 tệp, 1 thư mục có thư mục con, 1 tệp khoảng 1 GB (xem tiến trình), 1 tệp trên 2 GB (phải hỏi trước).
+5. Kéo thả tệp vào cửa sổ Mây Link; nút Gửi tệp trên thanh phiên.
+6. Khóa máy đích, Trình quản lý tác vụ; Khởi động lại máy đích (sau đó app tự lên ở khay, clipboard nối lại).
+7. Cài đặt: âm thanh phát ở máy đích/máy này; kiểu Cửa sổ; chọn màn hình khác nếu laptop gắn thêm màn; chữ sắc nét 4:4:4 (nếu hình đen hoặc lỗi thì tắt); tự chỉnh màn ảo (độ phân giải máy đích đổi theo).
+8. Đổi ngôn ngữ sang English rồi về Tiếng Việt; đổi giao diện Tối/Sáng.
+9. Trợ giúp → Xuất nhật ký (zip ra Desktop); Giới thiệu → Kiểm tra cập nhật (đang báo chưa có bản công khai).
+10. Đánh thức: chỉ thử nếu hai máy cùng LAN và may-ai bật Wake-on-LAN trong BIOS.
+11. Đo hình: cùng cảnh cuộn trang 30 s ở 120 FPS trước và sau bước 4 của phần Cài, so bằng Thống kê chi tiết.

@@ -2,6 +2,12 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('host','client')][string]$Role,
     [Parameter(Mandatory=$true)][string]$AppDir,
     [string]$CacheDir,
+    [string]$Id='MayLink',
+    [string]$Name='May Link',
+    [string]$Version='0.6.0',
+    [string]$LegacyId='MayAiRemote',
+    [string]$LegacyName='May AI Remote',
+    [switch]$AppOnly,
     [switch]$UseCurrentDisplay
 )
 $ErrorActionPreference='Stop'
@@ -99,7 +105,7 @@ function Add-ScopedRule($Name,$Program,$Adapter,$PeerAddress,$Proto,$Ports) {
     New-NetFirewallRule -Name $Name -DisplayName $Name -Direction Inbound -Action Allow -Profile Any -Program $Program -InterfaceAlias $Adapter -RemoteAddress $PeerAddress -Protocol $Proto -LocalPort $Ports | Out-Null
 }
 try {
-    Set-Content -LiteralPath $progressLog -Value "Starting May AI Remote setup ($Role)" -Encoding UTF8
+    Set-Content -LiteralPath $progressLog -Value "Starting $Id $Version setup ($Role$(if($AppOnly){', app only'}))" -Encoding UTF8
     if(!(Get-Service Tailscale -ErrorAction SilentlyContinue)){
         $tsPackage=Get-Package 'tailscale-setup-1.106.4-amd64.msi' 'https://pkgs.tailscale.com/stable/tailscale-setup-1.106.4-amd64.msi' '9686848637e3f499532ef714bfe30709b15515f2b9a7173da95cc0ca549ac3ad'
         Install-Package $tsPackage 'TS_NOLAUNCH=1'
@@ -115,15 +121,16 @@ try {
     $self=($status.Self.TailscaleIPs | Where-Object {$_ -match '^100\.'} | Select-Object -First 1)
     if(!$self){throw 'This machine has no private IPv4 address.'}
     $adapter=(Get-NetIPAddress -AddressFamily IPv4 -IPAddress $self -ErrorAction Stop).InterfaceAlias
-    $app=Join-Path $AppDir 'MayAiRemote.exe'
-    Add-ScopedRule 'MayAiRemote clipboard over Tailscale' $app $adapter '100.64.0.0/10' TCP 21421
+    $app=Join-Path $AppDir "$Id.exe"
+    # The 0.4.x rule stays: it is scoped to the old exe and keeps a rollback working.
+    Add-ScopedRule "$Id clipboard over Tailscale" $app $adapter '100.64.0.0/10' TCP 21421
 
-    if($Role -eq 'host') {
+    if($Role -eq 'host' -and !$AppOnly) {
         if(!$UseCurrentDisplay){Prepare-Display}
         $sunRoot=Join-Path $env:ProgramFiles 'Sunshine'
         $sunExe=Join-Path $sunRoot 'sunshine.exe'
         $sunConf=Join-Path $sunRoot 'config\sunshine.conf'
-        $tempRule='MayAiRemote Sunshine temporary firewall block'
+        $tempRule="$Id Sunshine temporary firewall block"
         if(!(Get-NetFirewallRule -Name $tempRule -ErrorAction SilentlyContinue)){
             New-NetFirewallRule -Name $tempRule -DisplayName $tempRule -Direction Inbound -Action Block -Program $sunExe | Out-Null
         }
@@ -163,6 +170,7 @@ try {
         }
         $keys=$config | ForEach-Object {($_ -split '=',2)[0].Trim()}
         $preserved=Get-Content -LiteralPath $sunConf -ErrorAction SilentlyContinue | Where-Object { (($_ -split '=',2)[0].Trim()) -notin ($keys + 'dd_manual_resolution') }
+        if(Test-Path -LiteralPath $sunConf){ Copy-Item -LiteralPath $sunConf -Destination (Join-Path $AppDir ('sunshine.conf.before-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))) }
         @($preserved)+$config | Set-Content -LiteralPath $sunConf -Encoding ASCII
 
         $engineCredential=Join-Path $AppDir 'engine-password.dpapi'
@@ -176,7 +184,7 @@ try {
         }
 
         $rules=Get-NetFirewallApplicationFilter | Where-Object {$_.Program -like '*\Sunshine\sunshine.exe'} | Get-NetFirewallRule -ErrorAction SilentlyContinue |
-            Where-Object {$_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Name -notlike 'MayAiRemote *'}
+            Where-Object {$_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Name -notlike "$Id *" -and $_.Name -notlike "$LegacyId *"}
         if($rules){$rules | Disable-NetFirewallRule | Out-Null}
         & $tsExe set --unattended=true | Out-Null
         Restart-Service SunshineService
@@ -186,23 +194,30 @@ try {
         }
         if(!(Get-NetTCPConnection -State Listen -LocalPort 47990 -ErrorAction SilentlyContinue)){throw 'The capture engine did not finish starting.'}
         Copy-Item -LiteralPath (Join-Path $sunRoot 'config\credentials\cacert.pem') -Destination (Join-Path $AppDir 'engine-certificate.pem') -Force
-        Get-NetFirewallRule -Name 'MayAiRemote Sunshine TCP','MayAiRemote Sunshine UDP','MayAiRemote phone TCP','MayAiRemote phone UDP' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        Get-NetFirewallRule -Name "$LegacyId Sunshine TCP","$LegacyId Sunshine UDP","$LegacyId phone TCP","$LegacyId phone UDP" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
         Set-Content -LiteralPath (Join-Path $AppDir 'display-source.txt') -Value $(if($UseCurrentDisplay){'current'}else{'virtual'}) -Encoding ASCII
         Get-NetFirewallRule -Name $tempRule | Remove-NetFirewallRule
-        Set-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'MayAiRemote' -Value ('"'+$app+'" --host-background')
         Write-ProgressLine 'Host ready. Paired video stays on the selected virtual display.'
     }
     Set-Content -LiteralPath (Join-Path $AppDir 'role.txt') -Value $Role -Encoding ASCII
+    # Start in the tray at sign-in on every machine (clipboard needs both sides running); retire the 0.4.x entry.
+    $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    Set-ItemProperty -LiteralPath $run -Name $Id -Value ('"'+$app+'" --background')
+    if(Get-ItemProperty -LiteralPath $run -Name $LegacyId -ErrorAction SilentlyContinue){Remove-ItemProperty -LiteralPath $run -Name $LegacyId}
     $menu=[Environment]::GetFolderPath('Programs')
     $shell=New-Object -ComObject WScript.Shell
-    $shortcut=$shell.CreateShortcut((Join-Path $menu 'May AI Remote.lnk'))
+    $oldShortcut=Join-Path $menu "$LegacyName.lnk"
+    if(Test-Path -LiteralPath $oldShortcut){Remove-Item -LiteralPath $oldShortcut}
+    $shortcut=$shell.CreateShortcut((Join-Path $menu "$Name.lnk"))
     $shortcut.TargetPath=$app
     $shortcut.WorkingDirectory=$AppDir
     $shortcut.Save()
-    $uninstallKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MayAiRemote'
+    $oldKey="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$LegacyId"
+    if(Test-Path -LiteralPath $oldKey){Remove-Item -LiteralPath $oldKey}
+    $uninstallKey="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$Id"
     New-Item -Path $uninstallKey -Force | Out-Null
-    New-ItemProperty -LiteralPath $uninstallKey -Name DisplayName -Value 'May AI Remote' -PropertyType String -Force | Out-Null
-    New-ItemProperty -LiteralPath $uninstallKey -Name DisplayVersion -Value '0.5.0' -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $uninstallKey -Name DisplayName -Value $Name -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $uninstallKey -Name DisplayVersion -Value $Version -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name DisplayIcon -Value "$app,0" -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name InstallLocation -Value $AppDir -PropertyType String -Force | Out-Null
     New-ItemProperty -LiteralPath $uninstallKey -Name UninstallString -Value ('"'+$app+'" --uninstall') -PropertyType String -Force | Out-Null

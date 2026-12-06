@@ -13,6 +13,7 @@ internal static class EnrollmentSmoke {
         var laptop = IPAddress.Parse("100.90.20.102");
         var root = Path.Combine(Path.GetTempPath(), "MayAi-Enrollment-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        AppLog.Folder = Path.Combine(root, "logs");
         try {
             string pin = ClipboardEnrollment.CreatePin();
             string incorrect = pin == "9999" ? "9998" : "9999";
@@ -36,7 +37,7 @@ internal static class EnrollmentSmoke {
                 File.WriteAllBytes(local, new byte[] { 0, 32, 127, 255 });
                 using (var sender = new ClipboardLink(loopback, loopback, port, ClipboardEnrollment.Key(pin, pc, laptop), root, _ => {})) {
                     AssertRejected(() => sender.Send(new ClipItem { Files = new[] { local } }), "file in the enrollment channel");
-                    AssertRejected(() => sender.Send(new ClipItem { OpenTaskManager = true }), "session action in the enrollment channel");
+                    AssertRejected(() => sender.Send(new ClipItem { Action = "taskmgr" }), "session action in the enrollment channel");
                     sender.Send(new ClipItem { Text = sessionCode });
                 }
             }
@@ -79,10 +80,10 @@ internal static class EnrollmentSmoke {
             receiver.Start();
             sender.Send(new ClipItem { Text = "Chữ tiếng Việt, Ctrl+C và Ctrl+V" });
             sender.Send(new ClipItem { Files = new[] { input } });
-            sender.Send(new ClipItem { OpenTaskManager = true });
+            sender.Send(new ClipItem { Action = "taskmgr" });
         }
         if (received.Count != 3 || received.Dequeue().Text != "Chữ tiếng Việt, Ctrl+C và Ctrl+V" ||
-            !File.ReadAllBytes(received.Dequeue().Files.Single()).SequenceEqual(content) || !received.Dequeue().OpenTaskManager)
+            !File.ReadAllBytes(received.Dequeue().Files.Single()).SequenceEqual(content) || received.Dequeue().Action != "taskmgr")
             throw new Exception("Clipboard validation failed in " + label);
     }
 

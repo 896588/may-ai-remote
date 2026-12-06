@@ -40,7 +40,7 @@ internal sealed class ClipboardSync : NativeWindow, IDisposable {
         this.owner = owner;
         this.link = link;
         CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // message-only window
-        if (!AddClipboardFormatListener(Handle)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Không theo dõi được clipboard của Windows.");
+        if (!AddClipboardFormatListener(Handle)) throw new Win32Exception(Marshal.GetLastWin32Error(), L.T("err.clipboard.watch"));
         settle.Tick += delegate { settle.Stop(); Capture(); };
     }
 
@@ -71,7 +71,7 @@ internal sealed class ClipboardSync : NativeWindow, IDisposable {
             catch (Exception error) { Raise(error.Message); return; }
             if (total > AutoFileLimit) {
                 pendingLarge = item;
-                RaiseNotify("Tệp lớn " + Size(total), "Bấm vào thông báo này hoặc mục Gửi tệp lớn trên khay để chép sang máy kia.");
+                RaiseNotify(L.F("clip.large.title", Size(total)), L.T("clip.large.body"));
                 return;
             }
         }
@@ -79,6 +79,9 @@ internal sealed class ClipboardSync : NativeWindow, IDisposable {
     }
 
     internal bool HasPendingLarge { get { return pendingLarge != null; } }
+
+    // Explicit send (drag and drop, file picker): no size prompt.
+    internal void SendFiles(string[] files) { Enqueue(new ClipItem { Files = files }); }
 
     internal void SendPendingLarge() {
         var item = pendingLarge;
@@ -134,17 +137,17 @@ internal sealed class ClipboardSync : NativeWindow, IDisposable {
                         int percent = total == 0 ? 100 : (int)(done * 100 / total);
                         if (percent == last) return;
                         last = percent;
-                        Post(() => { RaiseProgress(percent); Raise("Đang gửi " + what + ": " + percent + "%"); });
+                        Post(() => { RaiseProgress(percent); Raise(L.F("clip.sending", what, percent)); });
                     };
                     await Task.Run(() => session.Send(payload, payload.Files != null ? progress : null));
                     double seconds = (Stopwatch.GetTimestamp() - started) / (double)Stopwatch.Frequency;
                     AppLog.Write("Clipboard sent: " + what + " in " + seconds.ToString("0.00") + " s");
-                    Raise("Đã chuyển " + what + " sang máy kia.");
-                    if (payload.Files != null) { RaiseProgress(-1); RaiseNotify("Đã chép xong", what + " đã sang máy kia. Dán bằng Ctrl+V."); }
+                    Raise(L.F("clip.sent", what));
+                    if (payload.Files != null) { RaiseProgress(-1); RaiseNotify(L.T("clip.sent.title"), L.F("clip.sent.body", what)); }
                 } catch (Exception error) {
                     AppLog.Write("Clipboard send failed (" + what + "): " + error.GetBaseException().Message);
-                    Raise("Chưa chuyển được " + what + ": " + error.GetBaseException().Message);
-                    if (payload.Files != null) { RaiseProgress(-1); RaiseNotify("Chép tệp chưa xong", error.GetBaseException().Message); }
+                    Raise(L.F("clip.send.failed", what, error.GetBaseException().Message));
+                    if (payload.Files != null) { RaiseProgress(-1); RaiseNotify(L.T("clip.send.failed.title"), error.GetBaseException().Message); }
                 }
             }
         } finally { sending = false; }
@@ -175,20 +178,20 @@ internal sealed class ClipboardSync : NativeWindow, IDisposable {
                 appliedSequence = GetClipboardSequenceNumber();
                 break;
             } catch (ExternalException) {
-                if (attempt >= 9) throw new IOException("Clipboard của Windows đang bị ứng dụng khác giữ.");
+                if (attempt >= 9) throw new IOException(L.T("err.clipboard.busy"));
                 Thread.Sleep(50);
             }
         }
         string what = Describe(item);
         AppLog.Write("Clipboard received: " + what);
-        Raise(item.Files == null ? "Đã nhận " + what + ". Dùng Ctrl+V để dán." : "Đã nhận " + what + ". Dán bằng Ctrl+V trong Explorer.");
-        if (item.Files != null) RaiseNotify("Đã nhận tệp", what + ". Dán bằng Ctrl+V trong Explorer.");
+        Raise(L.F(item.Files == null ? "clip.received" : "clip.received.files", what));
+        if (item.Files != null) RaiseNotify(L.T("clip.received.title"), L.F("clip.received.files", what));
     }
 
     internal static string Describe(ClipItem item) {
-        if (item.Image != null) return "ảnh";
-        if (item.Files == null) return "chữ";
-        return item.Files.Length == 1 ? "\"" + Path.GetFileName(item.Files[0].TrimEnd('\\')) + "\"" : item.Files.Length + " mục";
+        if (item.Image != null) return L.T("clip.what.image");
+        if (item.Files == null) return L.T("clip.what.text");
+        return item.Files.Length == 1 ? "\"" + Path.GetFileName(item.Files[0].TrimEnd('\\')) + "\"" : L.F("clip.what.items", item.Files.Length);
     }
 
     internal static string Size(long bytes) {

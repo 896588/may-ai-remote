@@ -126,7 +126,7 @@ internal sealed class KeyboardBridge : IDisposable {
         this.link = link; this.streamProcess = streamProcess; this.enabled = enabled;
         callback = Hook;
         hook = SetWindowsHookEx(KeyboardLowLevel, callback, GetModuleHandle(null), 0);
-        if (hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "Không bật được cầu gõ tiếng Việt.");
+        if (hook == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), L.T("err.typing.hook"));
         sender = new Thread(Pump) { IsBackground = true, Name = "typing-bridge" };
         sender.Start();
         maintenance = new System.Threading.Timer(_ => Maintain(), null, 0, 2000);
@@ -184,7 +184,7 @@ internal sealed class KeyboardBridge : IDisposable {
                 } catch (Exception error) {
                     AppLog.Write("Typing bridge send failed: " + error.Message);
                     channel = null;
-                    if (attempt == 1) Raise("Mất kênh gõ tiếng Việt; phím đang đi đường thường.");
+                    if (attempt == 1) Raise(L.T("typing.lost"));
                 }
             }
         }
