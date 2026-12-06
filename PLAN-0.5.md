@@ -1,6 +1,6 @@
 # Kế hoạch 0.5.0
 
-Viết ngày 06/12/2026, trước khi sửa mã. Phần "Đã làm trong 0.5.0" ở cuối được cập nhật khi xong việc.
+Viết ngày 06/12/2026, trước khi sửa mã. Mục 8 và 9 ở cuối ghi phần đã làm, cách cài và quay lại.
 
 ## 1. Kiến trúc hiện tại (0.4.3)
 
@@ -87,7 +87,7 @@ Việc làm trong 0.5.0:
 
 - Không có nhật ký app, không bắt lỗi chưa xử lý: thêm `Logs\app-YYYYMMDD.log`, bắt `ThreadException` và `UnhandledException`.
 - Đóng cửa sổ là thoát: chuyển sang khay hệ thống, chỉ thoát bằng menu Thoát.
-- Bảo mật giữ nguyên: chỉ nghe trên địa chỉ Tailscale, tường lửa chỉ mở cho 100.64.0.0/10, chỉ nhận đúng IP máy đã ghép, bắt tay HMAC, mã ghép lưu bằng DPAPI. Repo không có bí mật (đã quét).
+- Bảo mật giữ nguyên: chỉ nghe trên địa chỉ Tailscale, tường lửa chỉ mở cho 100.64.0.0/10, chỉ nhận đúng IP máy đã ghép, bắt tay HMAC, mã ghép lưu bằng DPAPI. Repo không có bí mật (đã quét bằng git grep).
 - Kênh chữ chỉ chấp nhận từ máy đã ghép, chỉ trên app vai trò máy đích, giới hạn kích thước gói.
 
 ## 4. Tên sản phẩm (để hỏi Tony)
@@ -126,4 +126,34 @@ Thử tay trên hai máy (Tony):
 
 ## 7. Chưa làm trong vòng này
 
-Đổi tên kèm di chuyển thư mục cài, icon riêng, giao diện mới theo dark/light, file ngôn ngữ Anh-Việt, trình cài/gỡ mới, kéo-thả tệp vào cửa sổ phiên, âm thanh bật/tắt, đa màn hình, khóa/khởi động lại máy đích, đánh thức qua mạng, kiểm tra cập nhật, tự khớp độ phân giải màn ảo theo cửa sổ client, nút xuất nhật ký. Các mục này làm ở vòng sau theo thứ tự ở mục 5.
+Đổi tên kèm di chuyển thư mục cài, giao diện mới theo dark/light, file ngôn ngữ Anh-Việt, trình cài/gỡ mới, kéo-thả tệp vào cửa sổ phiên, âm thanh bật/tắt, đa màn hình, khóa/khởi động lại máy đích, đánh thức qua mạng, kiểm tra cập nhật, tự khớp độ phân giải màn ảo theo cửa sổ client, nút xuất nhật ký thành tệp nén (hiện chỉ có mục mở thư mục nhật ký), tùy chọn bật/tắt khởi động cùng Windows trong giao diện, trang Giới thiệu. Các mục này làm ở vòng sau theo thứ tự ở mục 5.
+
+## 8. Đã làm trong 0.5.0
+
+- Clipboard: giao thức MAI-CLIP-3, theo dõi mọi thay đổi clipboard, chữ/ảnh/tệp/thư mục, tiến trình, nhiều kết nối song song, không cần đường trực tiếp.
+- Cầu gõ tiếng Việt (`TypingBridge.cs`) và bộ gõ lại phía máy đích (`HostInjector`).
+- Khay hệ thống, đóng là ẩn, thông báo, nhật ký, bắt lỗi chưa xử lý.
+- Cấu hình QuickSync `faster` trong `Install.ps1` (chỉ áp dụng khi chạy lại bước cài).
+- Icon riêng (`assets/`), phiên bản 0.5.0.
+
+Đã kiểm trên laptop: toàn bộ test tự động trong `Build.ps1` qua loopback; vẽ mọi cửa sổ trên desktop cô lập; thử thật trên Windows 11 rằng hook cài sau được gọi trước và `CallNextHookEx` trả về đúng kết quả nuốt phím của hook cài trước (dùng phím F23/F24 không ảnh hưởng gì). Chưa thử trên hai máy, chưa thử với EVKey thật (EVKey chạy quyền Administrator, khác mức quyền với app).
+
+## 9. Cài đặt và quay lại
+
+Hai máy phải lên 0.5.0 cùng lúc vì giao thức clipboard đổi. Không cần ghép lại.
+
+Cài (mỗi máy, trong phiên người dùng tony):
+
+1. Kết thúc phiên Moonlight đang mở (trên laptop) và đóng cửa sổ May AI Remote cũ. Kiểm tra không còn tiến trình `MayAiRemote`.
+2. Sao lưu: chép `%LOCALAPPDATA%\MayAiRemote\App\MayAiRemote.exe` thành `MayAiRemote-0.4.3.exe.bak` cùng thư mục, và chép `%LOCALAPPDATA%\MayAiRemote\video-profile.txt` thành `video-profile-0.4.3.txt`.
+3. Chép `MayAiRemote.exe` mới (build từ commit này, kiểm SHA-256 với số trong báo cáo) đè lên `%LOCALAPPDATA%\MayAiRemote\App\MayAiRemote.exe`.
+4. may-ai: chạy `"%LOCALAPPDATA%\MayAiRemote\App\MayAiRemote.exe" --host-background` trong phiên của tony (hoặc đăng xuất rồi đăng nhập). App nằm ở khay.
+5. Laptop: mở May AI Remote, Kết nối như cũ.
+6. Tùy chọn, có ngắt phiên vài giây: trên may-ai, mở PowerShell quyền Administrator, sao lưu `C:\Program Files\Sunshine\config\sunshine.conf`, thêm hai dòng `encoder = quicksync` và `qsv_preset = faster`, rồi `Restart-Service SunshineService`.
+
+Quay lại 0.4.3:
+
+1. Đóng app 0.5.0 bằng menu Thoát trên khay ở cả hai máy.
+2. Chép `MayAiRemote-0.4.3.exe.bak` đè lại `MayAiRemote.exe`; chép `video-profile-0.4.3.txt` đè lại `video-profile.txt` (bản 0.4.3 bỏ qua tệp có 9 dòng mà 0.5.0 ghi).
+3. Nếu đã làm bước 6: chép lại `sunshine.conf` đã sao lưu và `Restart-Service SunshineService`.
+4. Thư mục `Logs` và các tệp trong `Received` để lại không ảnh hưởng.
