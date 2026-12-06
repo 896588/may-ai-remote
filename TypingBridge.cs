@@ -190,12 +190,18 @@ internal sealed class KeyboardBridge : IDisposable {
         }
     }
 
+    private readonly object opening = new object();
+
     private InputSender Open() {
-        var current = link();
-        if (current == null) return null;
-        var opened = current.OpenInput();
-        channel = opened;
-        return opened;
+        lock (opening) {
+            var existing = channel;
+            if (existing != null && !existing.Closed) return existing;
+            var current = link();
+            if (current == null) return null;
+            var opened = current.OpenInput();
+            channel = opened;
+            return opened;
+        }
     }
 
     private void Maintain() {

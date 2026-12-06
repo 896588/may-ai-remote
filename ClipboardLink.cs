@@ -142,7 +142,7 @@ internal sealed class ClipboardLink : IDisposable {
         using (var writer = new BinaryWriter(stream, Utf8, true)) {
             ReceiveHello(reader, writer);
             byte kind = reader.ReadByte();
-            if (kind == KindInput) { ReadInput(client, reader); return; }
+            if (kind == KindInput) { ReadInput(client, reader, writer); return; }
             ClipItem item = ReadItem(kind, reader);
             if (stopped) return;
             try { receive(item); }
@@ -180,6 +180,9 @@ internal sealed class ClipboardLink : IDisposable {
             SendHello(reader, writer);
             writer.Write(KindInput);
             writer.Flush();
+            client.ReceiveTimeout = 5000;
+            if (reader.ReadByte() != 1) throw new IOException("Máy kia chưa cho phép máy này gõ phím qua kênh riêng.");
+            client.ReceiveTimeout = 0;
             return new InputSender(client, writer);
         } catch { client.Close(); throw; }
     }
@@ -248,8 +251,10 @@ internal sealed class ClipboardLink : IDisposable {
 
     // ---- typing bridge ----
 
-    private void ReadInput(TcpClient client, BinaryReader r) {
+    private void ReadInput(TcpClient client, BinaryReader r, BinaryWriter w) {
         var sink = InputReceived;
+        w.Write((byte)(sink == null ? 0 : 1));
+        w.Flush();
         if (sink == null) throw new IOException("Máy này không nhận gõ phím qua kênh riêng.");
         client.ReceiveTimeout = 0;
         while (!stopped) {

@@ -147,6 +147,14 @@ internal static class BridgeTests {
             try { using (wrong.OpenInput()) { } } catch (IOException) { rejected = true; }
             Check(rejected, "Typing bridge accepted a wrong pairing code.");
         }
+        port = FreePort();
+        using (var host = new ClipboardLink(IPAddress.Loopback, IPAddress.Loopback, port, token, Path.GetTempPath(), _ => { }))
+        using (var client = new ClipboardLink(IPAddress.Loopback, IPAddress.Loopback, port, token, Path.GetTempPath(), _ => { })) {
+            host.Start(); // no InputReceived: this machine has not allowed the peer to control it
+            bool refused = false;
+            try { using (client.OpenInput()) { } } catch (IOException) { refused = true; }
+            Check(refused, "Typing bridge opened on a machine that does not accept typing.");
+        }
     }
 
     // Fake Telex input method downstream of our hook: swallows the second key of aa/dd/ee and
