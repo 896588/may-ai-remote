@@ -171,7 +171,7 @@ internal sealed class SessionBar : Form {
     }
 
     internal bool GoLocal() {
-        if (!OwnsStreamWindow()) return false;
+        if (!OwnsStreamWindow() && !FindStreamWindow()) return false;
         Hide();
         return ShowWindowAsync(streamWindow, 6); // SW_MINIMIZE
     }
@@ -181,6 +181,19 @@ internal sealed class SessionBar : Form {
         if (IsIconic(streamWindow)) ShowWindowAsync(streamWindow, 9); // SW_RESTORE
         SetForegroundWindow(streamWindow);
         return true;
+    }
+
+    // True while a window of the stream process is the foreground window.
+    internal bool StreamInFront() {
+        try {
+            if (stream == null || stream.HasExited) return false;
+            IntPtr foreground = GetForegroundWindow();
+            uint pid;
+            GetWindowThreadProcessId(foreground, out pid);
+            if (pid != stream.Id || IsIconic(foreground)) return false;
+            streamWindow = foreground;
+            return true;
+        } catch (InvalidOperationException) { return false; }
     }
 
     // The bar learns the stream window only while it is in front; after Ctrl+Alt+Shift+D it may never have.

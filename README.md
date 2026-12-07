@@ -4,7 +4,7 @@
 
 Bản 0.6.1: đặt cùng một mật khẩu ghép trên hai máy (lúc cài hoặc trong Cài đặt), rồi chỉ cần bấm **Ghép máy**, không phải gõ mã PIN ở máy kia. Lượt ghép bị kẹt (lỗi 409) được tự dọn.
 
-Phím tắt **Ctrl+Alt+1** (bấm bằng một tay trái): chuyển sang máy chính từ bất cứ đâu trên máy điều khiển, kể cả khi đang trong phiên. Đang xem máy khác thì app ngắt phiên đó rồi kết nối máy chính; chưa có phiên thì kết nối máy chính; đang xem máy chính thì đưa cửa sổ phiên lên trước. Chọn máy đích ở trang Kết nối rồi bấm **Đặt làm máy chính**. Tổ hợp không trùng phím tắt của Moonlight (Ctrl+Alt+Shift + chữ cái) và không bị gửi sang máy đích.
+Phím tắt **Ctrl+Alt+1** (bấm bằng một tay trái): chuyển qua lại giữa máy đang ngồi và phiên. Đang ở trong phiên thì về màn hình máy này (phiên vẫn chạy), bấm lại thì vào lại phiên, chưa có phiên thì kết nối máy chính (nút **Đặt làm máy chính** ở trang Kết nối; chưa đặt thì dùng máy đích gần nhất). **Ctrl+Alt+Shift+Q** ngắt phiên. Hai tổ hợp này do app nhận nên chạy cả khi phiên toàn màn hình, và không gửi sang máy đích.
 
 Nút **Ngắt phiên** (trang Kết nối, thanh phiên, menu khay) đóng mọi cửa sổ của phiên, buộc dừng bộ nhận hình nếu sau 4 giây vẫn chạy, rồi đưa app về trạng thái chờ ngay.
 
