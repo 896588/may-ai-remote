@@ -16,6 +16,18 @@ internal sealed class ClipItem {
     internal string[] Files;      // files and/or folders
     internal byte[] Image;        // PNG
     internal string Action;       // remote action, see HostActions
+    internal IPAddress From;      // set by the receiver: the sender's address
+}
+
+// The other side checked the password and refused; Code is the receiver's reason (2..255).
+internal sealed class LinkRefusedException : IOException {
+    internal readonly byte Code;
+    internal LinkRefusedException(byte code, string message = null) : base(message ?? ("Refused (" + code + ").")) { Code = code; }
+}
+
+// The handshake MAC did not match: wrong pairing code or password.
+internal sealed class LinkAuthException : IOException {
+    internal LinkAuthException(string message) : base(message) { }
 }
 
 // One keyboard event for the Unicode typing bridge.
@@ -46,7 +58,12 @@ internal sealed class ClipboardLink : IDisposable {
     private const int MaxInputText = 256;
     private const int MaxConnections = 4;
     private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
-    private static readonly byte[] Protocol = Encoding.ASCII.GetBytes("MAI-CLIP-3");
+    private static readonly byte[] ClipProtocol = Encoding.ASCII.GetBytes("MAI-CLIP-3");
+    private static readonly byte[] PairProtocol = Encoding.ASCII.GetBytes("MAI-PAIR-1");
+    private byte[] Protocol = ClipProtocol;
+    // Pairing mode: the connecting side proves the password first, so a stranger who
+    // connects learns nothing about it; the receiver may serve any address AcceptPeer admits.
+    private bool callerProvesFirst;
     private const byte KindText = 1, KindFiles = 2, KindAction = 3, KindImage = 4, KindInput = 5;
     private const int MaxAction = 1024;
     private readonly IPAddress local, peer;
@@ -66,6 +83,10 @@ internal sealed class ClipboardLink : IDisposable {
     internal Action<long, long> ReceiveProgress;
     // Set on the controlled machine to accept the typing bridge; null rejects it.
     internal Action<InputFrame> InputReceived;
+    // Receiver only, pairing mode: admits a connecting address (null = only the fixed peer).
+    internal Func<IPAddress, bool> AcceptPeer;
+    // Receiver only: called when a connection fails the handshake (wrong password, dropped).
+    internal Action<IPAddress> HelloFailed;
 
     internal ClipboardLink(IPAddress local, IPAddress peer, int port, byte[] token, string receiveRoot, Action<ClipItem> receive, Func<bool> directPath = null, bool receiveFiles = true) {
         if (token == null || token.Length != 32) throw new ArgumentException(L.T("err.code"));
@@ -75,6 +96,14 @@ internal sealed class ClipboardLink : IDisposable {
         this.directPath = directPath;
         this.receiveFiles = receiveFiles;
         listener = new TcpListener(local, port);
+    }
+
+    // Channel for the pairing-password request. Text only; peer may be IPAddress.Any on the receiver.
+    internal static ClipboardLink ForPairing(IPAddress local, IPAddress peer, int port, byte[] key, Action<ClipItem> receive) {
+        var link = new ClipboardLink(local, peer, port, key, Path.GetTempPath(), receive, null, false);
+        link.Protocol = PairProtocol;
+        link.callerProvesFirst = true;
+        return link;
     }
 
     internal static bool IsTailnet(IPAddress addr) {
@@ -135,18 +164,30 @@ internal sealed class ClipboardLink : IDisposable {
 
     private void Handle(TcpClient client) {
         var remote = (IPEndPoint)client.Client.RemoteEndPoint;
-        if (!peer.Equals(remote.Address)) return;
+        var admit = AcceptPeer;
+        if (admit != null ? !admit(remote.Address) : !peer.Equals(remote.Address)) {
+            if (admit != null) EndQuietly(client); // caller sees a clean close ("try later"), not a reset
+            return;
+        }
         if (directPath != null && !directPath()) return;
         Configure(client);
         using (NetworkStream stream = client.GetStream())
         using (var reader = new BinaryReader(stream, Utf8, true))
         using (var writer = new BinaryWriter(stream, Utf8, true)) {
-            ReceiveHello(reader, writer);
+            try { ReceiveHello(reader, writer); }
+            catch { var failed = HelloFailed; if (failed != null) failed(remote.Address); throw; }
             byte kind = reader.ReadByte();
             if (kind == KindInput) { ReadInput(client, reader, writer); return; }
             ClipItem item = ReadItem(kind, reader);
+            item.From = remote.Address;
             if (stopped) return;
             try { receive(item); }
+            catch (LinkRefusedException refused) {
+                AppLog.Write("Request from " + remote.Address + " refused: " + refused.Message);
+                writer.Write(refused.Code < 2 ? (byte)2 : refused.Code);
+                writer.Flush();
+                return;
+            }
             catch (Exception error) {
                 if (item.Files != null) TryDeleteReceipt(item.Files);
                 if (error is IOException) throw;
@@ -165,7 +206,9 @@ internal sealed class ClipboardLink : IDisposable {
                 SendHello(reader, writer);
                 WriteItem(writer, item, progress);
                 writer.Flush();
-                if (reader.ReadByte() != 1) throw new IOException(L.T("err.link.ack"));
+                byte answer = reader.ReadByte();
+                if (answer >= 2) throw new LinkRefusedException(answer);
+                if (answer != 1) throw new IOException(L.T("err.link.ack"));
             }
         }
     }
@@ -202,6 +245,18 @@ internal sealed class ClipboardLink : IDisposable {
         } catch { client.Close(); throw; }
     }
 
+    // Reads the caller's opening bytes, then closes our side so the caller reads end-of-stream.
+    private void EndQuietly(TcpClient client) {
+        try {
+            Configure(client);
+            client.ReceiveTimeout = 3000;
+            var stream = client.GetStream();
+            var opening = new byte[Protocol.Length + 32];
+            for (int read = 0, n; read < opening.Length && (n = stream.Read(opening, read, opening.Length - read)) > 0; ) read += n;
+            client.Client.Shutdown(SocketShutdown.Send);
+        } catch (IOException) { } catch (SocketException) { } catch (ObjectDisposedException) { }
+    }
+
     private static void Configure(TcpClient client) {
         client.NoDelay = true;
         client.ReceiveTimeout = 30000;
@@ -210,14 +265,28 @@ internal sealed class ClipboardLink : IDisposable {
     private void ReceiveHello(BinaryReader r, BinaryWriter w) {
         if (!Equal(ReadBytes(r, Protocol.Length), Protocol)) throw new IOException("Protocol mismatch.");
         byte[] sender = ReadBytes(r, 32), receiver = Nonce();
+        if (callerProvesFirst) {
+            w.Write(receiver); w.Flush();
+            if (!Equal(ReadBytes(r, 32), Mac(0x53, sender, receiver))) {
+                w.Write(new byte[32]); w.Flush(); // tells the caller "wrong password" without revealing anything
+                throw new LinkAuthException("Wrong pairing password.");
+            }
+            w.Write(Mac(0x52, sender, receiver)); w.Flush();
+            return;
+        }
         w.Write(receiver); w.Write(Mac(0x52, sender, receiver)); w.Flush();
-        if (!Equal(ReadBytes(r, 32), Mac(0x53, sender, receiver))) throw new IOException("Wrong pairing code.");
+        if (!Equal(ReadBytes(r, 32), Mac(0x53, sender, receiver))) throw new LinkAuthException("Wrong pairing code.");
     }
     private void SendHello(BinaryReader r, BinaryWriter w) {
         byte[] sender = Nonce();
         w.Write(Protocol); w.Write(sender); w.Flush();
         byte[] receiver = ReadBytes(r, 32);
-        if (!Equal(ReadBytes(r, 32), Mac(0x52, sender, receiver))) throw new IOException(L.T("err.link.code"));
+        if (callerProvesFirst) {
+            w.Write(Mac(0x53, sender, receiver)); w.Flush();
+            if (!Equal(ReadBytes(r, 32), Mac(0x52, sender, receiver))) throw new LinkAuthException(L.T("pair.password.wrong"));
+            return;
+        }
+        if (!Equal(ReadBytes(r, 32), Mac(0x52, sender, receiver))) throw new LinkAuthException(L.T("err.link.code"));
         w.Write(Mac(0x53, sender, receiver)); w.Flush();
     }
     private byte[] Mac(byte role, byte[] a, byte[] b) {

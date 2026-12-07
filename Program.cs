@@ -46,6 +46,11 @@ internal static class Program
 			try { Console.WriteLine("Pending video pairing requests: " + LocalEngine.PendingCount()); return 0; }
 			catch (Exception ex) { Console.Error.WriteLine(ex.GetBaseException().Message); return 1; }
 		}
+		if (args.Length == 2 && args[0] == "--drop-pending")
+		{
+			try { Console.WriteLine("Dropped unfinished pairing requests: " + LocalEngine.Cancel(args[1])); return 0; }
+			catch (Exception ex) { Console.Error.WriteLine(ex.GetBaseException().Message); return 1; }
+		}
 		if (args.Length == 1 && args[0] == "--report-latest")
 		{
 			string text = SessionMetrics.Latest();
@@ -129,6 +134,7 @@ internal static class Program
 			case "mobile": return new DeviceAccessWindow((_, __) => Task.FromResult(""), true);
 			case "access": return new DeviceAccessWindow((_, __) => Task.FromResult(""), false);
 			case "display": return new DisplayChoiceWindow();
+			case "password": return new PairingPasswordWindow();
 			case "report": return new ReportWindow("Frames per second: 120");
 			case "session":
 			case "session-expanded": return new SessionBar(null, () => { }, () => { }, true, () => Task.FromResult(""), () => { });
@@ -144,17 +150,26 @@ internal sealed class SetupWindow : Form
 	private readonly Label status;
 	private readonly Button install;
 
+	private readonly PasswordInputs password = new PasswordInputs();
+
 	internal SetupWindow()
 	{
 		Text = L.F("setup.title", Brand.Name);
 		Theme.Prepare(this);
-		ClientSize = new Size(620, 380);
+		ClientSize = new Size(620, 640);
 		StartPosition = FormStartPosition.CenterScreen;
-		var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(26) };
+		var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(26), AutoScroll = true };
 		layout.Controls.Add(Theme.MakeLabel(Brand.Name, null, 21f, true));
 		layout.Controls.Add(Theme.MakeLabel(L.F("about.version", Brand.Version), "muted"));
 		bool legacy = Directory.Exists(AppPaths.LegacyRoot);
 		layout.Controls.Add(Theme.MakeLabel(legacy ? L.F("setup.migrate", Brand.LegacyName) : L.T("setup.hint"), "muted"));
+		var passwordHint = Theme.MakeLabel(PairingPassword.IsSet() ? L.T("setup.password.keep") : L.T("password.hint"), "muted");
+		passwordHint.MaximumSize = new Size(560, 0);
+		var passwordTitle = Theme.MakeLabel(L.T("password.title"), null, 0f, true);
+		passwordTitle.Margin = new Padding(0, 14, 0, 2);
+		layout.Controls.Add(passwordTitle);
+		layout.Controls.Add(passwordHint);
+		layout.Controls.Add(password);
 		install = Theme.MakeButton(L.T("setup.install"), "primary");
 		install.Padding = new Padding(18, 6, 18, 6);
 		install.Margin = new Padding(0, 14, 0, 0);
@@ -175,6 +190,9 @@ internal sealed class SetupWindow : Form
 
 	private async Task Install()
 	{
+		bool keep = PairingPassword.IsSet() && password.Empty;
+		string problem = keep ? null : password.Problem();
+		if (problem != null) { status.Text = problem; return; }
 		install.Enabled = false;
 		try
 		{
@@ -198,6 +216,8 @@ internal sealed class SetupWindow : Form
 			}
 			else
 			{
+				if (!keep) PairingPassword.Save(password.First.Text);
+				password.Wipe();
 				Process.Start(new ProcessStartInfo(path) { WorkingDirectory = AppPaths.Install });
 				Close();
 			}

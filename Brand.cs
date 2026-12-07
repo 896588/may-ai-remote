@@ -6,7 +6,7 @@ using System.IO;
 internal static class Brand {
     internal const string Name = "Mây Link";
     internal const string Id = "MayLink";                 // exe, folders, registry, mutex, resource prefix
-    internal const string Version = "0.6.0";
+    internal const string Version = "0.6.1";
     internal const string Repository = "896588/may-ai-remote";
     internal const string LegacyId = "MayAiRemote";       // 0.4.x install migrated on first start
     internal const string LegacyName = "May AI Remote";

@@ -68,6 +68,78 @@ internal sealed class ReportWindow : Form {
     }
 }
 
+// Two password boxes (typed twice) used by setup and by the pairing password window.
+internal sealed class PasswordInputs : FlowLayoutPanel {
+    internal readonly TextBox First = new TextBox { UseSystemPasswordChar = true, Width = 260 };
+    internal readonly TextBox Second = new TextBox { UseSystemPasswordChar = true, Width = 260 };
+
+    internal PasswordInputs() {
+        FlowDirection = FlowDirection.TopDown; WrapContents = false; AutoSize = true; Margin = new Padding(0, 6, 0, 0);
+        Controls.Add(Line(L.T("password.new"), First));
+        Controls.Add(Line(L.T("password.again"), Second));
+        var show = new CheckBox { Text = L.T("password.show"), AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+        show.CheckedChanged += delegate { First.UseSystemPasswordChar = Second.UseSystemPasswordChar = !show.Checked; };
+        Controls.Add(show);
+    }
+
+    private static Control Line(string label, TextBox box) {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        row.Controls.Add(new Label { Text = label, AutoSize = false, Width = 150, Height = 28, TextAlign = ContentAlignment.MiddleLeft });
+        box.Margin = new Padding(0, 3, 0, 3);
+        row.Controls.Add(box);
+        return row;
+    }
+
+    internal bool Empty { get { return First.Text.Length == 0 && Second.Text.Length == 0; } }
+
+    // Null when the two entries are usable, otherwise a short reason.
+    internal string Problem() {
+        if (!PairingPassword.Acceptable(First.Text)) return L.F("password.short", PairingPassword.MinLength);
+        if (First.Text != Second.Text) return L.T("password.mismatch");
+        return null;
+    }
+
+    internal void Wipe() { First.Clear(); Second.Clear(); }
+}
+
+// Sets or changes the pairing password of this machine.
+internal sealed class PairingPasswordWindow : Form {
+    internal PairingPasswordWindow() {
+        Text = L.T("password.title");
+        Theme.Prepare(this);
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(560, 440);
+        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(22), AutoScroll = true };
+        layout.Controls.Add(Theme.MakeLabel(L.T("password.title"), null, 16f, true));
+        var hint = Theme.MakeLabel(L.T("password.hint"), "muted");
+        hint.MaximumSize = new Size(500, 0);
+        layout.Controls.Add(hint);
+        var inputs = new PasswordInputs();
+        layout.Controls.Add(inputs);
+        var problem = Theme.MakeLabel("", "muted");
+        layout.Controls.Add(problem);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        var save = Theme.MakeButton(L.T("password.save"), "primary");
+        var later = Theme.MakeButton(L.T("password.later"));
+        later.DialogResult = DialogResult.Cancel;
+        save.Click += delegate {
+            string reason = inputs.Problem();
+            if (reason != null) { problem.Text = reason; return; }
+            try { PairingPassword.Save(inputs.First.Text); }
+            catch (Exception ex) { problem.Text = ex.GetBaseException().Message; return; }
+            inputs.Wipe();
+            DialogResult = DialogResult.OK;
+        };
+        buttons.Controls.Add(save);
+        buttons.Controls.Add(later);
+        layout.Controls.Add(buttons);
+        AcceptButton = save;
+        CancelButton = later;
+        Controls.Add(layout);
+        Theme.Apply(this);
+    }
+}
+
 // Starts the uninstaller (elevated) for this Windows account.
 internal static class Removal {
     internal static bool Confirm(IWin32Window owner) {

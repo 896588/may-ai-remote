@@ -21,6 +21,8 @@ internal static class BridgeTests {
 
     private static void RunAll(string root) {
         Clipboard(root);
+        PasswordPairing(root);
+        StalePairing();
         Input();
         Routing();
         Injection();
@@ -36,6 +38,102 @@ internal static class BridgeTests {
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
+
+    // Pairing password: key derivation and storage, host approval over loopback, wrong password,
+    // wrong peer, missing Moonlight request, attempt limit and the "clear" request.
+    private static void PasswordPairing(string root) {
+        byte[] key = PairingPassword.Derive("mật khẩu ghép 1");
+        Check(key.Length == 32 && key.SequenceEqual(PairingPassword.Derive("mật khẩu ghép 1")), "Pairing key is not stable.");
+        Check(!key.SequenceEqual(PairingPassword.Derive("mật khẩu ghép 2")), "Different passwords gave the same key.");
+        Check(key.SequenceEqual(PairingPassword.Derive("mật khẩu ghép 1".Normalize(NormalizationForm.FormD))), "Composed and decomposed Vietnamese differ.");
+        bool shortRejected = false;
+        try { PairingPassword.Derive("1234567"); } catch (ArgumentException) { shortRejected = true; }
+        Check(shortRejected && !PairingPassword.Acceptable("       x") && PairingPassword.Acceptable("12345678"), "Short password accepted.");
+        string folder = Path.Combine(root, "pairing-key");
+        Check(PairingPassword.Load(folder) == null && !PairingPassword.IsSet(folder), "Missing password reads as set.");
+        PairingPassword.Save("mật khẩu ghép 1", folder);
+        PairingPassword.Save("mật khẩu ghép 1", folder); // replace keeps one file
+        Check(PairingPassword.Load(folder).SequenceEqual(key), "Saved pairing key did not round-trip.");
+        byte[] stored = File.ReadAllBytes(Path.Combine(folder, PairingPassword.FileName));
+        Check(Directory.GetFiles(folder).Length == 1 && !Contains(stored, key) && !Contains(stored, Encoding.UTF8.GetBytes("mật khẩu")), "Pairing key stored in clear.");
+
+        DateTime now = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        var limiter = new PairingLimiter(() => now);
+        bool own = true, pending = true;
+        var approved = new List<string>();
+        var cleared = new List<string>();
+        var paired = new List<string>();
+        int port = FreePort();
+        using (var host = new PairingHost(IPAddress.Loopback, port, key, limiter, _ => true, _ => own,
+            address => { lock (cleared) cleared.Add(address); },
+            (pin, address) => { if (!pending) throw new TimeoutException(); lock (approved) approved.Add(pin + "@" + address); },
+            (address, pin) => { lock (paired) paired.Add(address); })) {
+            host.Start();
+            Func<byte[], string, Exception> send = (secret, request) => {
+                try { PairingClient.Send(IPAddress.Loopback, IPAddress.Loopback, port, secret, request); return null; }
+                catch (Exception error) { return error; }
+            };
+            Check(send(key, "clear") == null && cleared.SequenceEqual(new[] { "127.0.0.1" }), "Clear request not applied.");
+            Check(send(key, "pin 4821") == null && approved.SequenceEqual(new[] { "4821@127.0.0.1" }) && paired.Count == 1, "Correct password did not approve the PIN.");
+
+            Exception wrong = send(PairingPassword.Derive("mật khẩu sai 1"), "pin 1111");
+            Check(wrong is LinkAuthException && PairingClient.Explain(wrong) == L.T("pair.password.wrong") && approved.Count == 1, "Wrong password not refused clearly.");
+
+            own = false;
+            Exception peer = send(key, "pin 2222");
+            Check(peer is LinkRefusedException && ((LinkRefusedException)peer).Code == PairingHost.WrongPeer &&
+                PairingClient.Explain(peer) == L.T("pair.password.peer") && approved.Count == 1, "Wrong peer not refused.");
+            own = true;
+
+            pending = false;
+            Exception none = send(key, "pin 3333");
+            Check(none is LinkRefusedException && ((LinkRefusedException)none).Code == PairingHost.NoRequest && approved.Count == 1, "Missing Moonlight request not reported.");
+            pending = true;
+            Exception bad = send(key, "pin 12");
+            Check(bad is LinkRefusedException && ((LinkRefusedException)bad).Code == PairingHost.Invalid, "Malformed request accepted.");
+
+            // Correct password resets the counter, so five wrong attempts in a row lock this address.
+            for (int n = 0; n < PairingLimiter.PerAddress; n++) Check(send(PairingPassword.Derive("đoán thử " + n + "xx"), "pin 1111") is LinkAuthException, "Guess " + n + " not refused.");
+            Exception locked = send(key, "pin 5555");
+            Check(locked != null && PairingClient.Explain(locked) == L.T("pair.password.locked") && approved.Count == 1, "Attempt limit did not lock pairing: " + locked);
+            now = now.AddMinutes(11);
+            Check(send(key, "pin 6666") == null && approved.Count == 2, "Pairing stayed locked after the window.");
+        }
+        Check(PairingClient.Explain(new IOException("x")) == L.T("pair.password.unreachable"), "Unreachable host message wrong.");
+    }
+
+    private static bool Contains(byte[] data, byte[] part) {
+        for (int i = 0; i + part.Length <= data.Length; i++) {
+            int n = 0;
+            while (n < part.Length && data[i + n] == part[n]) n++;
+            if (n == part.Length) return true;
+        }
+        return false;
+    }
+
+    // An unfinished request left by a cancelled pairing (Moonlight error 409) is dropped when
+    // the same address asks again or after 2 minutes; finished pairings are never listed here.
+    private static void StalePairing() {
+        string a = new string('a', 32), b = new string('b', 32), c = new string('c', 32);
+        var rows = LocalEngine.Rows(new object[] {
+            new Dictionary<string, object> { { "id", a }, { "address", "::ffff:100.77.136.63" } },
+            new Dictionary<string, object> { { "id", "../bad" }, { "address", "100.77.136.63" } },
+            new Dictionary<string, object> { { "address", "100.77.136.64" } }
+        });
+        Check(rows.Length == 1 && rows[0][0] == a && LocalEngine.SameAddress(rows[0][1], "100.77.136.63") && !LocalEngine.SameAddress(rows[0][1], "100.77.136.6"), "Pending rows parsed wrongly.");
+        var sweep = new PendingSweep();
+        DateTime t = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        Check(sweep.Choose(rows, t).Count == 0, "Fresh request dropped.");
+        var again = new[] { rows[0], new[] { b, "100.77.136.63" } };
+        var dropped = sweep.Choose(again, t.AddSeconds(30));
+        Check(dropped.SequenceEqual(new[] { a }), "Older request from the same address (409) not dropped: " + String.Join(",", dropped));
+        var left = new[] { new[] { b, "100.77.136.63" }, new[] { c, "100.70.1.2" } };
+        Check(sweep.Choose(left, t.AddSeconds(100)).Count == 0, "Request dropped before 2 minutes.");
+        dropped = sweep.Choose(left, t.AddSeconds(30 + 121));
+        Check(dropped.SequenceEqual(new[] { b }), "Stale request not dropped after 2 minutes: " + String.Join(",", dropped));
+        Check(sweep.Choose(new[] { new[] { c, "100.70.1.2" } }, t.AddSeconds(30 + 122)).Count == 0, "Request c dropped too early.");
+        Check(sweep.Choose(new string[0][], t.AddMinutes(10)).Count == 0, "Empty list dropped something.");
+    }
 
     private static void Clipboard(string root) {
         string source = Path.Combine(root, "nguồn");

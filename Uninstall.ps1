@@ -41,7 +41,7 @@ try {
     }
     # Rules this app created, plus device-access rules inherited from 0.4.x.
     $rules=Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -in "$Id clipboard over Tailscale","$Id Sunshine temporary firewall block" -or
+        $_.Name -in "$Id clipboard over Tailscale","$Id pairing over Tailscale","$Id Sunshine temporary firewall block" -or
         $_.Name -match ('^('+$Id+'|'+$LegacyId+') peer 100\.\d{1,3}\.\d{1,3}\.\d{1,3} (TCP|UDP)$')
     }
     if($rules){$rules | Remove-NetFirewallRule}

@@ -1,6 +1,6 @@
 # Mây Link cho Windows x64
 
-Mây Link (trước đây là May AI Remote) điều khiển máy Windows ở xa qua mạng riêng Tailscale. Bản 0.6.0 dùng cùng một bộ cài trên mọi máy: máy nào cũng có thể điều khiển máy khác hoặc nhận kết nối. Tên sản phẩm nằm ở một chỗ, `Brand.cs`; đổi tên chỉ cần sửa tệp đó.
+Mây Link (trước đây là May AI Remote) điều khiển máy Windows ở xa qua mạng riêng Tailscale. Bản 0.6.1 dùng cùng một bộ cài trên mọi máy: máy nào cũng có thể điều khiển máy khác hoặc nhận kết nối. Tên sản phẩm nằm ở một chỗ, `Brand.cs`; đổi tên chỉ cần sửa tệp đó.
 
 ## Cài đặt và chuyển từ May AI Remote 0.4.x
 
@@ -15,7 +15,16 @@ Gỡ cài đặt: **Trợ giúp → Gỡ cài đặt** hoặc Windows Settings �
 
 1. Nối hai máy vào cùng mạng Tailscale.
 2. Trên máy muốn điều khiển: **Thiết bị → Bật nhận kết nối**, chọn màn hình hiện tại hoặc màn hình ảo, rồi **Máy được phép** → chọn máy sẽ điều khiển → **Cho phép**.
-3. Trên máy điều khiển: **Kết nối → Tìm máy**, chọn máy đích, **Ghép máy**, rồi duyệt mã PIN ở máy kia. Sau đó bấm **Kết nối**.
+3. Đặt cùng một **mật khẩu ghép máy** trên hai máy: bộ cài hỏi khi cài, hoặc vào **Cài đặt → Mật khẩu ghép máy**. Mật khẩu dài ít nhất 8 ký tự, gõ hai lần.
+4. Trên máy điều khiển: **Kết nối → Tìm máy**, chọn máy đích, bấm **Ghép máy**. Xong. Sau đó bấm **Kết nối**.
+
+Mật khẩu ghép từ bản 0.6.1:
+
+- Máy điều khiển gửi mã PIN của Moonlight sang máy kia qua kênh có xác thực bằng mật khẩu (cổng TCP 21422, chỉ trong mạng Tailscale, chỉ app Mây Link trên máy nhận kết nối nghe cổng này). Máy kia kiểm tra mật khẩu, kiểm tra địa chỉ gửi là máy Windows cùng tài khoản Tailscale và đúng là địa chỉ đang chờ ghép trong Sunshine, rồi tự duyệt.
+- Không lưu mật khẩu gốc. App chỉ giữ một khóa suy ra từ mật khẩu, mã hóa theo tài khoản Windows (`App\pairing-password.dpapi`). Khóa không vào nhật ký, `settings.txt` hay gói xuất nhật ký.
+- Sai mật khẩu: máy điều khiển báo "Sai mật khẩu ghép". Sai 5 lần trong 10 phút thì máy kia tạm khóa ghép từ địa chỉ đó 10 phút.
+- Chưa đặt mật khẩu, hoặc máy kia chưa cập nhật: vẫn dùng mã PIN như cũ (máy kia mở **Thiết bị → Máy được phép**, chọn máy, nhập PIN, **Duyệt PIN**).
+- Lượt ghép bị kẹt (Moonlight báo lỗi 409 "pairing session with this uniqueid already exists"): trước mỗi lần ghép, máy điều khiển nhờ máy kia bỏ lượt chờ cũ của chính nó; nếu không thấy yêu cầu thì tự thử lại một lần. Máy nhận kết nối cũng tự bỏ lượt chờ quá 2 phút hoặc lượt cũ khi cùng máy ghép lại. Cặp đã ghép xong không bị xóa.
 
 ## Dùng hằng ngày
 

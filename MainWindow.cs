@@ -50,6 +50,11 @@ internal sealed class RemoteWindow : Form {
     private int routeMisses, placementTries;
     private DateTime lastTaskManagerRequest;
     private string lastClipError;
+    private PairingHost pairingHost;
+    private readonly PairingLimiter pairingLimiter = new PairingLimiter();
+    private readonly PendingSweep pendingSweep = new PendingSweep();
+    private Process pairProcess;
+    private bool passwordAsked, sweeping;
 
     internal RemoteWindow(bool background, EventWaitHandle wakeSignal, string layoutRole = null) {
         startHidden = background;
@@ -71,13 +76,15 @@ internal sealed class RemoteWindow : Form {
 
         routeWatch.Tick += GuardRoute;
         enrollmentTimeout.Tick += delegate {
+            DropPendingOnHost(clipboardTarget ?? lastVideoTarget);
             StopEnrollment();
             StartClipboard();
             SetStatus(L.T("pair.timeout"));
         };
-        clipboardWatch.Tick += delegate { if (link == null && enrollmentListener == null) StartClipboard(); };
+        clipboardWatch.Tick += delegate { if (link == null && enrollmentListener == null) StartClipboard(); StartPairingHost(); };
         wakeWatch.Tick += delegate { if (wake.WaitOne(0)) ShowFromTray(); };
         presence.Tick += async delegate { await CheckPresence(); };
+        presence.Tick += delegate { SweepPending(); };
         placement.Tick += delegate { PlaceStream(); };
         Shown += delegate {
             if (layoutRole != null) { ShowPage(Array.IndexOf(Pages, layoutRole) >= 0 ? layoutRole : "connect"); return; }
@@ -93,10 +100,14 @@ internal sealed class RemoteWindow : Form {
                 SetStatus(ex.GetBaseException().Message);
             }
             StartClipboard();
+            StartPairingHost();
             clipboardWatch.Start();
             presence.Start();
             Task.Run(() => CheckPresence());
-            if (startHidden) BeginInvoke((Action)Hide);
+            if (startHidden) {
+                BeginInvoke((Action)Hide);
+                if (!PairingPassword.IsSet()) Balloon(L.T("password.title"), L.T("password.missing"));
+            } else BeginInvoke((Action)AskPasswordOnce);
         };
         FormClosing += (sender, e) => {
             if (!exiting && tray != null && e.CloseReason == CloseReason.UserClosing) {
@@ -109,6 +120,7 @@ internal sealed class RemoteWindow : Form {
             AppLog.Write("Main window closed.");
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
             StopEnrollment();
+            StopPairingHost();
             StopSharing();
             StopTypingBridge();
             if (clipboardSync != null) clipboardSync.Dispose();
@@ -351,6 +363,10 @@ internal sealed class RemoteWindow : Form {
             try { StartWithWindows.Set(startup.Checked); } catch (Exception ex) { SetStatus(ex.GetBaseException().Message); }
         };
         page.Controls.Add(Card(Theme.MakeLabel(L.T("settings.app"), null, 0, true), Field(L.T("settings.language"), language), Field(L.T("settings.theme"), theme), startup));
+        var passwordState = Theme.MakeLabel(PairingPassword.IsSet() ? L.T("password.set") : L.T("password.none"), "muted");
+        var changePassword = Theme.MakeButton(PairingPassword.IsSet() ? L.T("password.change") : L.T("password.create"));
+        changePassword.Click += delegate { if (AskPassword()) { passwordState.Text = L.T("password.set"); changePassword.Text = L.T("password.change"); } };
+        page.Controls.Add(Card(Theme.MakeLabel(L.T("password.title"), null, 0, true), passwordState, Row(changePassword)));
 
         var resolution = new ComboBox { Width = 330 };
         resolution.Items.Add(new Option("auto", L.T("opt.resolution.auto")));
@@ -494,6 +510,7 @@ internal sealed class RemoteWindow : Form {
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
+        BeginInvoke((Action)AskPasswordOnce);
     }
 
     private void ExitApp() { exiting = true; Close(); }
@@ -751,16 +768,150 @@ internal sealed class RemoteWindow : Form {
             BeginEnrollment(target, pin);
             settings.Set("target", target);
             SaveSettings();
-            Process.Start(new ProcessStartInfo(moonlightPath, "pair --pin " + pin + " " + target) { WorkingDirectory = Path.GetDirectoryName(moonlightPath) });
-            SetStatus(L.F("pair.pin", pin));
+            lastVideoTarget = target;
+            byte[] key = PairingPassword.Load();
+            if (key == null) { StartPairProcess(target, pin); SetStatus(L.F("pair.pin", pin)); return; }
+            SetStatus(L.T("pair.password.working"));
+            await PairWithPassword(target, pin, key);
         } catch (Exception ex) {
             StopEnrollment();
             SetStatus(ex.GetBaseException().Message);
         } finally { button.Enabled = true; }
     }
 
+    // Client: the host checks the password and approves our Moonlight request itself.
+    // A stale unfinished request (Moonlight error 409) is dropped first; one retry if none arrives.
+    private async Task PairWithPassword(string target, string pin, byte[] key) {
+        IPAddress self = ClipboardLink.FindLocal(), host = IPAddress.Parse(target);
+        if (self == null) throw new IOException(L.T("net.none"));
+        Exception failure = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                await Task.Run(() => PairingClient.Send(self, host, PairingHost.Port, key, "clear"));
+                StartPairProcess(target, pin);
+                await Task.Run(() => PairingClient.Send(self, host, PairingHost.Port, key, "pin " + pin));
+                SetStatus(L.T("pair.password.ok"));
+                return;
+            } catch (Exception ex) {
+                failure = ex;
+                AppLog.Write("Password pairing attempt failed: " + ex.GetBaseException().Message);
+                var refused = ex as LinkRefusedException;
+                if (refused == null || refused.Code != PairingHost.NoRequest) break;
+                ClosePairProcess();
+            }
+        }
+        string reason = PairingClient.Explain(failure);
+        if (failure is LinkRefusedException) {
+            ClosePairProcess();
+            DropPendingOnHost(target);
+            StopEnrollment();
+            StartClipboard();
+            SetStatus(reason);
+            return;
+        }
+        // Wrong password, locked or old host app: fall back to typing the PIN on the host.
+        if (pairProcess == null || pairProcess.HasExited) StartPairProcess(target, pin);
+        SetStatus(reason + " " + L.F("pair.pin", pin));
+    }
+
+    private void StartPairProcess(string target, string pin) {
+        pairProcess = Process.Start(new ProcessStartInfo(moonlightPath, "pair --pin " + pin + " " + target) { WorkingDirectory = Path.GetDirectoryName(moonlightPath) });
+    }
+
+    // Closes the Moonlight pairing window this app opened.
+    private void ClosePairProcess() {
+        Process process = pairProcess;
+        pairProcess = null;
+        if (process == null) return;
+        try {
+            if (!process.HasExited && (!process.CloseMainWindow() || !process.WaitForExit(3000))) process.Kill();
+        } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+        process.Dispose();
+    }
+
+    // Client: asks the host to drop our unfinished pairing request (needs the password).
+    private static void DropPendingOnHost(string target) {
+        byte[] key = PairingPassword.Load();
+        IPAddress self = ClipboardLink.FindLocal(), host;
+        if (key == null || self == null || !IPAddress.TryParse(target ?? "", out host) || !ClipboardLink.IsTailnet(host)) return;
+        Task.Run(() => {
+            try { PairingClient.Send(self, host, PairingHost.Port, key, "clear"); }
+            catch (Exception ex) { AppLog.Write("Could not drop the pairing request on the host: " + ex.GetBaseException().Message); }
+        });
+    }
+
+    // Host: the pairing password listener (TCP 21422 on the Tailscale address).
+    private void StartPairingHost() {
+        if (pairingHost != null || layoutRole != null || AppPaths.Role != "host") return;
+        byte[] key = PairingPassword.Load();
+        IPAddress local = ClipboardLink.FindLocal();
+        if (key == null || local == null) return;
+        var host = new PairingHost(local, PairingHost.Port, key, pairingLimiter, ClipboardLink.IsTailnet,
+            address => PrivateRoute.Devices().Any(device => device.Platform == "Windows" && device.Address == address.ToString()),
+            address => LocalEngine.Cancel(address),
+            (pin, address) => {
+                LocalEngine.ApproveWhenPending(pin, address, TimeSpan.FromSeconds(25));
+                string marker = LocalEngine.ApprovedMarker(address);
+                if (!File.Exists(marker)) File.WriteAllText(marker, address, System.Text.Encoding.ASCII);
+            },
+            (address, pin) => {
+                if (!IsDisposed) BeginInvoke(new Action(async () => SetStatus(await FinishPair(address, pin))));
+            });
+        Array.Clear(key, 0, key.Length);
+        try {
+            host.Start();
+            pairingHost = host;
+            AppLog.Write("Password pairing listening on " + local + ":" + PairingHost.Port);
+        } catch (Exception ex) {
+            host.Dispose();
+            AppLog.Write("Password pairing could not start: " + ex.GetBaseException().Message);
+        }
+    }
+
+    private void StopPairingHost() {
+        PairingHost old = pairingHost;
+        pairingHost = null;
+        if (old != null) old.Dispose();
+    }
+
+    // Host: drops unfinished Moonlight requests older than 2 minutes or replaced by a newer one.
+    private async void SweepPending() {
+        if (sweeping || layoutRole != null || AppPaths.Role != "host") return;
+        sweeping = true;
+        try {
+            await Task.Run(() => {
+                foreach (string id in pendingSweep.Choose(LocalEngine.Pending(), DateTime.UtcNow)) {
+                    LocalEngine.CancelId(id);
+                    AppLog.Write("Dropped an unfinished pairing request (stale or replaced).");
+                }
+            });
+        } catch (Exception) {
+        } finally { sweeping = false; }
+    }
+
+    private void AskPasswordOnce() {
+        if (passwordAsked || layoutRole != null || AppPaths.Role == "") return;
+        passwordAsked = true;
+        if (!PairingPassword.IsSet()) AskPassword();
+    }
+
+    private bool AskPassword() {
+        using (var window = new PairingPasswordWindow()) {
+            if (window.ShowDialog(this) != DialogResult.OK) return false;
+        }
+        StopPairingHost();
+        StartPairingHost();
+        SetStatus(L.T("password.saved"));
+        return true;
+    }
+
     private async Task<string> ApprovePair(string pinValue, string device) {
         string partner = await Task.Run(() => LocalEngine.Approve(pinValue, device));
+        return await FinishPair(partner, pinValue);
+    }
+
+    // Sends the clipboard code to the newly paired machine (both PIN and password paths).
+    private async Task<string> FinishPair(string partner, string pinValue) {
         string secret;
         try { secret = await Task.Run(() => ClipboardEnrollment.Deliver(pinValue, partner)); }
         catch (Exception) { return L.T("pair.video.only"); }

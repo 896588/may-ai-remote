@@ -19,7 +19,7 @@ try {
     if ($missing.Count) { throw ('Language keys missing in lang\vi.txt: ' + ($missing -join ', ')) }
 
     $refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll','/reference:System.Web.Extensions.dll','/reference:System.Security.dll')
-    $sources = @('Brand.cs','Program.cs','MainWindow.cs','Lang.cs','Theme.cs','Features.cs','ClipboardLink.cs','ClipboardSync.cs','TypingBridge.cs','Runtime.cs','MobileWindow.cs','SessionBar.cs','ConnectionDialogs.cs','SelfTest.cs','BridgeTests.cs','FeatureTests.cs')
+    $sources = @('Brand.cs','Program.cs','MainWindow.cs','Lang.cs','Theme.cs','Features.cs','ClipboardLink.cs','ClipboardSync.cs','TypingBridge.cs','Runtime.cs','Pairing.cs','MobileWindow.cs','SessionBar.cs','ConnectionDialogs.cs','SelfTest.cs','BridgeTests.cs','FeatureTests.cs')
     $resources = @('Install.ps1','DisplayMode.ps1','DisplayPrimary.ps1','VirtualMonitorDevice.cs.txt','MobileAccess.ps1','Uninstall.ps1') | ForEach-Object { "/resource:$_,$id.$_" }
     $resources += @('vi','en') | ForEach-Object { "/resource:lang\$_.txt,$id.lang.$_.txt" }
     $selfTest = Join-Path $buildScratch "$id.SelfTest.exe"

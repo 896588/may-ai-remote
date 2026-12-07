@@ -204,6 +204,64 @@ internal static class LocalEngine {
         return ApproveExpected(pin, peer);
     }
 
+    // Pairing-password path: the caller has already checked the password and that the
+    // address is one of this account's devices. Waits for Moonlight's request to arrive.
+    internal static string ApproveWhenPending(string pin, string expected, TimeSpan wait) {
+        var deadline = DateTime.UtcNow + wait;
+        while (true) {
+            string[][] pending = Pending();
+            int mine = pending.Count(row => SameAddress(row[1], expected));
+            if (mine == 1) return ApproveExpected(pin, expected);
+            if (mine > 1) { Cancel(expected); throw new IOException(L.T("pin.one")); }
+            if (DateTime.UtcNow >= deadline) throw new TimeoutException(L.T("pin.one"));
+            System.Threading.Thread.Sleep(700);
+        }
+    }
+
+    // Pending Moonlight requests as { id, address }.
+    internal static string[][] Pending() {
+        object entries;
+        var reply = Request("/api/pin", ReadAuthorization(), ReadCertificate(), null, null);
+        if (reply == null || !reply.TryGetValue("pairings", out entries)) return new string[0][];
+        return Rows(entries as object[]);
+    }
+
+    internal static string[][] Rows(object[] list) {
+        return (list ?? new object[0]).OfType<Dictionary<string, object>>().Select(row => {
+            object id, address;
+            row.TryGetValue("id", out id); row.TryGetValue("address", out address);
+            return new[] { Convert.ToString(id), Convert.ToString(address) };
+        }).Where(row => Regex.IsMatch(row[0], @"^[a-fA-F0-9]{32}$")).ToArray();
+    }
+
+    internal static bool SameAddress(string reported, string expected) {
+        return reported == expected || reported == "::ffff:" + expected;
+    }
+
+    // Drops unfinished pairing requests from one address (never a finished pairing).
+    internal static int Cancel(string address) {
+        int dropped = 0;
+        foreach (var row in Pending().Where(row => SameAddress(row[1], address))) { CancelId(row[0]); dropped++; }
+        if (dropped > 0) AppLog.Write("Dropped " + dropped + " unfinished pairing request(s) from " + address);
+        return dropped;
+    }
+
+    internal static void CancelId(string id) {
+        if (!Regex.IsMatch(id ?? "", @"^[a-fA-F0-9]{32}$")) throw new ArgumentException(L.T("pin.invalid.request"));
+        var auth = ReadAuthorization();
+        byte[] pinned = ReadCertificate();
+        var payload = Json.Serialize(new Dictionary<string, object> { { "pairing_id", id } });
+        Request("/api/pin", auth, pinned, payload, Csrf(auth, pinned), "DELETE");
+    }
+
+    private static string Csrf(string auth, byte[] pinned) {
+        var response = Request("/api/csrf-token", auth, pinned, null, null);
+        object csrf;
+        if (response == null || !response.TryGetValue("csrf_token", out csrf) || String.IsNullOrEmpty(csrf as string))
+            throw new IOException(L.T("pin.csrf"));
+        return (string)csrf;
+    }
+
     private static string ApproveExpected(string pin, string expected) {
         if (!Regex.IsMatch(pin, @"^[0-9]{4}$")) throw new ArgumentException(L.T("pin.digits"));
         var auth = ReadAuthorization();
@@ -214,7 +272,7 @@ internal static class LocalEngine {
         var list = entries as object[];
         var matches = (list ?? new object[0]).OfType<Dictionary<string, object>>().Where(row => {
             object addressValue;
-            return row.TryGetValue("address", out addressValue) && (Object.Equals(addressValue, expected) || Object.Equals(addressValue, "::ffff:" + expected));
+            return row.TryGetValue("address", out addressValue) && SameAddress(Convert.ToString(addressValue), expected);
         }).ToArray();
         if (matches.Length != 1) throw new IOException(L.T("pin.one"));
         var item = matches[0];
@@ -226,13 +284,10 @@ internal static class LocalEngine {
         string ip = Convert.ToString(address);
         if (ip != expected && ip != "::ffff:" + expected)
             throw new IOException(L.T("pin.wrong.device"));
-        var response = Request("/api/csrf-token", auth, pinned, null, null);
-        object csrf;
-        if (!response.TryGetValue("csrf_token", out csrf) || String.IsNullOrEmpty(csrf as string))
-            throw new IOException(L.T("pin.csrf"));
+        string csrf = Csrf(auth, pinned);
         var payload = new Dictionary<string, object> { { "pairing_id", value }, { "pin", pin }, { "name", Brand.Name } };
         object status;
-        if (!Request("/api/pin", auth, pinned, Json.Serialize(payload), (string)csrf).TryGetValue("status", out status) ||
+        if (!Request("/api/pin", auth, pinned, Json.Serialize(payload), csrf).TryGetValue("status", out status) ||
             !object.Equals(status, true)) throw new IOException(L.T("pin.rejected"));
         return ip.StartsWith("::ffff:", StringComparison.Ordinal) ? ip.Substring(7) : ip;
     }
@@ -268,7 +323,7 @@ internal static class LocalEngine {
         return Convert.FromBase64String(match.Groups[1].Value);
     }
 
-    private static Dictionary<string, object> Request(string path, string auth, byte[] pinned, string payload, string csrf) {
+    private static Dictionary<string, object> Request(string path, string auth, byte[] pinned, string payload, string csrf, string method = "POST") {
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         var request = (HttpWebRequest)WebRequest.Create(Base + path);
         request.AllowAutoRedirect = false;
@@ -279,7 +334,7 @@ internal static class LocalEngine {
         request.ServerCertificateValidationCallback = (sender, certificate, chain, errors) =>
             certificate != null && certificate.GetRawCertData().SequenceEqual(pinned);
         if (payload != null) {
-            request.Method = "POST";
+            request.Method = method;
             request.ContentType = "application/json";
             request.Headers["X-CSRF-Token"] = csrf;
             byte[] data = Encoding.UTF8.GetBytes(payload);

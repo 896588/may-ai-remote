@@ -4,7 +4,7 @@ param(
     [string]$CacheDir,
     [string]$Id='MayLink',
     [string]$Name='May Link',
-    [string]$Version='0.6.0',
+    [string]$Version='0.6.1',
     [string]$LegacyId='MayAiRemote',
     [string]$LegacyName='May AI Remote',
     [switch]$AppOnly,
@@ -124,6 +124,9 @@ try {
     $app=Join-Path $AppDir "$Id.exe"
     # The 0.4.x rule stays: it is scoped to the old exe and keeps a rollback working.
     Add-ScopedRule "$Id clipboard over Tailscale" $app $adapter '100.64.0.0/10' TCP 21421
+    # Pairing password requests reach only the host app, only from the private network.
+    if($Role -eq 'host'){Add-ScopedRule "$Id pairing over Tailscale" $app $adapter '100.64.0.0/10' TCP 21422}
+    else{Get-NetFirewallRule -Name "$Id pairing over Tailscale" -ErrorAction SilentlyContinue | Remove-NetFirewallRule}
 
     if($Role -eq 'host' -and !$AppOnly) {
         if(!$UseCurrentDisplay){Prepare-Display}

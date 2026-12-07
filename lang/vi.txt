@@ -190,6 +190,30 @@ pair.video.only = Đã ghép video. Chưa nhận được xác nhận ghép clip
 pair.invalid = Gói ghép không hợp lệ.
 pair.clip.done = Đã ghép clipboard.
 pair.save.failed = Máy nhận chưa lưu được cấu hình ghép.
+pair.password.working = Đang ghép bằng mật khẩu…
+pair.password.ok = Đã ghép video. Đang ghép clipboard…
+pair.password.wrong = Sai mật khẩu ghép. Hai máy phải dùng cùng một mật khẩu (Cài đặt > Mật khẩu ghép máy).
+pair.password.peer = Máy kia không nhận máy này: hai máy phải cùng tài khoản Tailscale.
+pair.password.norequest = Máy kia không thấy yêu cầu ghép từ Moonlight. Bấm Ghép máy lần nữa.
+pair.password.failed = Máy kia chưa duyệt được. Bấm Ghép máy lần nữa.
+pair.password.locked = Máy kia tạm khóa ghép vì nhập sai nhiều lần. Đợi 10 phút rồi thử lại.
+pair.password.unreachable = Không nối được Mây Link trên máy kia (chưa mở hoặc chưa đặt mật khẩu ghép).
+password.title = Mật khẩu ghép máy
+password.hint = Đặt cùng một mật khẩu trên cả hai máy (ít nhất 8 ký tự). Sau đó chỉ cần bấm Ghép máy, không phải gõ mã PIN.
+password.new = Mật khẩu
+password.again = Nhập lại
+password.show = Hiện mật khẩu
+password.short = Mật khẩu cần ít nhất {0} ký tự.
+password.mismatch = Hai lần nhập không khớp.
+password.save = Lưu
+password.later = Để sau
+password.set = Đã đặt mật khẩu ghép.
+password.none = Chưa đặt mật khẩu ghép. Bấm Ghép máy sẽ phải duyệt mã PIN ở máy kia.
+password.missing = Chưa đặt mật khẩu ghép. Mở Cài đặt để đặt.
+password.change = Đổi mật khẩu
+password.create = Đặt mật khẩu
+password.saved = Đã lưu mật khẩu ghép.
+setup.password.keep = Máy này đã có mật khẩu ghép. Để trống để giữ nguyên.
 
 # Khay hệ thống và thông báo
 tray.open = Mở {0}
@@ -212,7 +236,7 @@ bar.send = Gửi tệp
 
 # Trợ giúp
 help.connect.title = Bắt đầu
-help.connect = 1. Nối hai máy vào cùng mạng riêng Tailscale.\n2. Trên máy muốn điều khiển, mở Thiết bị > Bật nhận kết nối, rồi Máy được phép và chọn máy sẽ điều khiển.\n3. Trên máy điều khiển, chọn máy đích, bấm Ghép máy, rồi duyệt mã PIN ở máy kia. Sau đó bấm Kết nối.
+help.connect = 1. Nối hai máy vào cùng mạng riêng Tailscale.\n2. Trên máy muốn điều khiển, mở Thiết bị > Bật nhận kết nối, rồi Máy được phép và chọn máy sẽ điều khiển.\n3. Đặt cùng một mật khẩu ghép trên hai máy (Cài đặt > Mật khẩu ghép máy).\n4. Trên máy điều khiển, chọn máy đích và bấm Ghép máy. Chưa đặt mật khẩu thì duyệt mã PIN ở máy kia. Sau đó bấm Kết nối.
 help.keys.title = Phím tắt và gõ tiếng Việt
 help.keys = Ctrl+Alt+Shift+D về máy này · Ctrl+Alt+Shift+Q ngắt phiên · Ctrl+Alt+Shift+Z nhả chuột và bàn phím · Ctrl+Alt+Shift+X đổi toàn màn hình/cửa sổ · Ctrl+Alt+Shift+S bật/tắt số đo.\nWin, Alt+Tab được gửi sang máy đích khi phiên ở toàn màn hình. Windows giữ Ctrl+Alt+Delete cho màn hình bảo mật nên không gửi được; dùng nút Trình quản lý tác vụ hoặc Khóa máy đích.\nỞ chế độ Làm việc, EVKey/UniKey trên máy này gõ được tiếng Việt vào máy đích. Không bật bộ gõ ở cả hai máy cùng lúc.
 help.support.title = Hỗ trợ
