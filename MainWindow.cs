@@ -54,8 +54,8 @@ internal sealed class RemoteWindow : Form {
     private readonly PairingLimiter pairingLimiter = new PairingLimiter();
     private readonly PendingSweep pendingSweep = new PendingSweep();
     private Process pairProcess;
-    private bool passwordAsked, sweeping, ending, switching;
-    private bool mainHotkey, quitHotkey;
+    private bool passwordAsked, sweeping, ending;
+    private bool toggleHotkey, quitHotkey;
 
     internal RemoteWindow(bool background, EventWaitHandle wakeSignal, string layoutRole = null) {
         startHidden = background;
@@ -328,9 +328,7 @@ internal sealed class RemoteWindow : Form {
         endButton.Click += delegate { EndStream(); };
         var pair = Theme.MakeButton(L.T("connect.pair"));
         pair.Click += async delegate { await PairVideo(pair); };
-        var setMain = Theme.MakeButton(L.T("connect.main.set"));
-        setMain.Click += async delegate { await SetMainTarget(setMain); };
-        page.Controls.Add(Card(Theme.MakeLabel(L.T("connect.target"), null, 0, true), Row(server, find), Row(connectButton, endButton, pair, setMain)));
+        page.Controls.Add(Card(Theme.MakeLabel(L.T("connect.target"), null, 0, true), Row(server, find), Row(connectButton, endButton, pair)));
 
         quality = Theme.MakeLabel("", "muted");
         var report = Theme.MakeButton(L.T("connect.report"));
@@ -513,7 +511,7 @@ internal sealed class RemoteWindow : Form {
         menu.Items.Add(L.F("tray.open", Brand.Name), null, delegate { ShowFromTray(); });
         menu.Items.Add(L.T("tray.connect"), null, delegate { ShowFromTray(); ShowPage("connect"); connectButton.PerformClick(); });
         menu.Items.Add(L.T("connect.end"), null, delegate { EndStream(); });
-        menu.Items.Add(new ToolStripMenuItem(L.T("tray.main"), null, delegate { SwitchToMain(); }) { ShortcutKeyDisplayString = MainHotkeyText });
+        menu.Items.Add(new ToolStripMenuItem(L.T("tray.toggle"), null, delegate { ToggleSession(); }) { ShortcutKeyDisplayString = ToggleKeyText });
         menu.Items.Add(L.T("tray.send"), null, delegate { ShowFromTray(); ShowPage("transfer"); PickAndSend(false); });
         trayLarge = new ToolStripMenuItem(L.T("tray.large"), null, delegate { if (clipboardSync != null) clipboardSync.SendPendingLarge(); trayLarge.Visible = false; }) { Visible = clipboardSync != null && clipboardSync.HasPendingLarge };
         menu.Items.Add(trayLarge);
@@ -698,7 +696,8 @@ internal sealed class RemoteWindow : Form {
                 settings.Get("codec", "auto"), settings.Get("audio", "local") == "host", settings.Flag("muteOnFocusLoss", false), settings.Flag("yuv444", false));
             videoProcess = LaunchVideo(args, frameRate, chosen, game, settings.Get("bitrate", "auto"), route, settings.Get("codec", "auto"), display);
             if (sessionBar != null) sessionBar.Dispose();
-            sessionBar = new SessionBar(videoProcess, GoLocal, EndStream, settings.Flag("toolbar", true), () => RemoteAction("taskmgr"), () => BeginInvoke((Action)delegate { PickAndSend(false); }));
+            sessionBar = new SessionBar(videoProcess, GoLocal, EndStream, settings.Flag("toolbar", true), () => RemoteAction("taskmgr"), () => BeginInvoke((Action)delegate { PickAndSend(false); }),
+                ToggleSession, QuitFromKey);
             videoPeer = target;
             routeMisses = 0;
             routeWatch.Start();
@@ -779,86 +778,53 @@ internal sealed class RemoteWindow : Form {
         RefreshQuality();
     }
 
-    // ---------------- main computer ----------------
+    // ---------------- session keys ----------------
 
-    private const int MainHotkeyId = 0x4D4C, QuitHotkeyId = 0x4D4D;
-    internal const string MainHotkeyText = "Ctrl+Alt+1", QuitHotkeyText = "Ctrl+Alt+Shift+Q";
+    private const int ToggleKeyId = 0x4D4C, QuitKeyId = 0x4D4D;
+    internal const string ToggleKeyText = "Ctrl+Alt+1", QuitKeyText = "Ctrl+Alt+Shift+Q";
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
 
-    // Ctrl+Alt+1 is pressed with the left hand alone and works system-wide, also while the stream window has focus:
-    // Moonlight's own shortcuts are Ctrl+Alt+Shift + letters, and Windows consumes a registered hotkey, so it never reaches the remote.
+    // Ctrl+Alt+1 hides the session and shows this computer, or brings the session back; Ctrl+Alt+Shift+Q disconnects.
+    // While the stream window is in front, SessionBar catches them in a keyboard hook ahead of Moonlight; these
+    // hotkeys cover the rest of the desktop. Only the controlling computer registers them: on a host the same keys
+    // arrive injected from the remote side and must not start anything there.
     protected override void OnHandleCreated(EventArgs e) {
         base.OnHandleCreated(e);
-        if (layoutRole != null) return;
-        mainHotkey = RegisterHotKey(Handle, MainHotkeyId, 0x0001 | 0x0002 | 0x4000, 0x31); // Alt|Ctrl|NoRepeat, '1'
-        if (!mainHotkey) AppLog.Write("Main computer hotkey " + MainHotkeyText + " is taken by another app.");
-        // Moonlight's own Ctrl+Alt+Shift+Q did not reach it on the controlling laptop, so the app takes the combination
-        // and runs the same disconnect as the Ngắt phiên button.
-        quitHotkey = RegisterHotKey(Handle, QuitHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, 0x51); // Alt|Ctrl|Shift|NoRepeat, 'Q'
-        if (!quitHotkey) AppLog.Write("Disconnect hotkey " + QuitHotkeyText + " is taken by another app.");
+        if (layoutRole != null || IsHost) return;
+        toggleHotkey = RegisterHotKey(Handle, ToggleKeyId, 0x0001 | 0x0002 | 0x4000, 0x31); // Alt|Ctrl|NoRepeat, '1'
+        if (!toggleHotkey) AppLog.Write("Hotkey " + ToggleKeyText + " is taken by another app.");
+        quitHotkey = RegisterHotKey(Handle, QuitKeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, 0x51); // Alt|Ctrl|Shift|NoRepeat, 'Q'
+        if (!quitHotkey) AppLog.Write("Hotkey " + QuitKeyText + " is taken by another app.");
     }
 
     protected override void OnHandleDestroyed(EventArgs e) {
-        if (mainHotkey) { UnregisterHotKey(Handle, MainHotkeyId); mainHotkey = false; }
-        if (quitHotkey) { UnregisterHotKey(Handle, QuitHotkeyId); quitHotkey = false; }
+        if (toggleHotkey) { UnregisterHotKey(Handle, ToggleKeyId); toggleHotkey = false; }
+        if (quitHotkey) { UnregisterHotKey(Handle, QuitKeyId); quitHotkey = false; }
         base.OnHandleDestroyed(e);
     }
 
     protected override void WndProc(ref Message m) {
-        if (m.Msg == 0x0312 && m.WParam.ToInt32() == MainHotkeyId) { SwitchToMain(); return; } // WM_HOTKEY
-        if (m.Msg == 0x0312 && m.WParam.ToInt32() == QuitHotkeyId) { QuitFromKey(); return; }
+        if (m.Msg == 0x0312 && m.WParam.ToInt32() == ToggleKeyId) { ToggleSession(); return; } // WM_HOTKEY
+        if (m.Msg == 0x0312 && m.WParam.ToInt32() == QuitKeyId) { QuitFromKey(); return; }
         base.WndProc(ref m);
     }
 
-    private async Task SetMainTarget(Button button) {
-        button.Enabled = false;
-        try {
-            string selected = SelectedTarget();
-            if (String.IsNullOrEmpty(selected)) { SetStatus(L.T("connect.main.none")); return; }
-            string target = await Task.Run(() => PrivateRoute.ResolvePeer(selected));
-            settings.Set("mainTarget", target);
-            SaveSettings();
-            SetStatus(L.F("connect.main.saved", target, MainHotkeyText));
-        } catch (Exception ex) { SetStatus(ex.GetBaseException().Message); }
-        finally { button.Enabled = true; }
-    }
-
-    // Ctrl+Alt+1 toggles between this computer and the session:
-    // session window in front -> minimise it and show this computer's desktop;
-    // session open but behind -> bring it back; no session -> connect to the main computer
-    // (or the last target when no main computer is set). Another session open -> disconnect it first.
-    private async void SwitchToMain() {
-        if (switching) return;
-        switching = true;
-        try {
-            Process process = videoProcess;
-            bool live = process != null && !process.HasExited;
-            string main = settings.Get("mainTarget", "");
-            if (live && sessionBar != null && sessionBar.StreamInFront()) {
-                if (!sessionBar.GoLocal()) SetStatus(L.T("connect.golocal.hint"));
-                else SetStatus(L.T("connect.golocal"));
-                return;
-            }
-            if (live && (main.Length == 0 || videoPeer == main)) {
-                if (sessionBar == null || !sessionBar.ReturnToStream()) { ShowFromTray(); SetStatus(L.T("connect.return.hint")); }
-                return;
-            }
-            string target = main.Length != 0 ? main : settings.Get("target", "");
-            if (target.Length == 0) { ShowFromTray(); ShowPage("connect"); SetStatus(L.F("connect.main.none.key", MainHotkeyText)); return; }
-            SetStatus(L.F("connect.main.switching", target));
-            if (live) await StopStream();
-            if (videoProcess != null) return; // still running: StopStream already said why
-            server.SelectedIndex = -1;
-            server.Text = target;
-            OpenDesktop();
-        } catch (InvalidOperationException) {
-        } finally { switching = false; }
+    private void ToggleSession() {
+        Process process = videoProcess;
+        bool live;
+        try { live = process != null && !process.HasExited; } catch (InvalidOperationException) { live = false; }
+        if (!live || sessionBar == null) { ShowFromTray(); ShowPage("connect"); SetStatus(L.T("connect.toggle.none")); return; }
+        if (sessionBar.StreamInFront()) {
+            AppLog.Write("Session hidden by " + ToggleKeyText + ".");
+            SetStatus(sessionBar.GoLocal() ? L.T("connect.golocal") : L.T("connect.golocal.hint"));
+        } else if (!sessionBar.ReturnToStream()) { ShowFromTray(); SetStatus(L.T("connect.return.hint")); }
     }
 
     private async void QuitFromKey() {
         Process process = videoProcess;
-        if (process == null || process.HasExited) return;
+        if (process == null) return;
+        AppLog.Write("Disconnect by " + QuitKeyText + ".");
         await StopStream();
     }
 

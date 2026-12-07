@@ -21,6 +21,26 @@ internal static class FeatureTests {
         Actions();
         Stream();
         Disconnect();
+        SessionCombos();
+    }
+
+    // Ctrl+Alt+1 and Ctrl+Alt+Shift+Q are recognised from raw key events; repeats and key-ups are swallowed.
+    private static void SessionCombos() {
+        var t = new ComboTracker();
+        Check(t.Feed(0x31, false) == ComboTracker.None, "Plain 1 must pass.");
+        t.Feed(0x31, true);
+        t.Feed(0xA2, false); t.Feed(0xA4, false);
+        Check(t.Feed(0x31, false) == ComboTracker.Toggle, "Ctrl+Alt+1 not recognised.");
+        Check(t.Feed(0x31, false) == ComboTracker.Swallow, "Key repeat of Ctrl+Alt+1 must be swallowed.");
+        Check(t.Feed(0x31, true) == ComboTracker.Swallow, "Key-up of Ctrl+Alt+1 must be swallowed.");
+        Check(t.Feed(0x51, false) == ComboTracker.None, "Ctrl+Alt+Q must pass.");
+        t.Feed(0x51, true);
+        t.Feed(0xA1, false);
+        Check(t.Feed(0x51, false) == ComboTracker.Quit, "Ctrl+Alt+Shift+Q not recognised.");
+        Check(t.Feed(0x31, false) == ComboTracker.None, "Ctrl+Alt+Shift+1 must pass.");
+        Check(t.Feed(0x51, true) == ComboTracker.Swallow, "Key-up of Ctrl+Alt+Shift+Q must be swallowed.");
+        t.Feed(0xA2, true); t.Feed(0xA4, true); t.Feed(0xA1, true);
+        Check(t.Feed(0x51, false) == ComboTracker.None, "Released modifiers still counted.");
     }
 
     // "Ngắt phiên" must end the stream process: a window that honours WM_CLOSE exits by itself,

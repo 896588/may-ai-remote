@@ -16,6 +16,7 @@ internal sealed class SessionBar : Form {
     private readonly Button toggle;
     private readonly ToolTip hint = new ToolTip();
     private IntPtr streamWindow;
+    private readonly SessionKeys keys;
     private bool expanded;
     private DateTime pointerLeftAt;
 
@@ -26,8 +27,10 @@ internal sealed class SessionBar : Form {
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
 
-    internal SessionBar(Process stream, Action goLocal, Action endSession, bool showControls = true, Func<Task<string>> openTasks = null, Action sendFiles = null) {
+    internal SessionBar(Process stream, Action goLocal, Action endSession, bool showControls = true, Func<Task<string>> openTasks = null, Action sendFiles = null,
+        Action toggleKey = null, Action quitKey = null) {
         this.stream = stream;
+        if (toggleKey != null && quitKey != null) keys = new SessionKeys(this, toggleKey, quitKey);
         this.showControls = showControls;
         Text = L.T("bar.title");
         Font = new Font("Segoe UI Semibold", 9);
@@ -104,7 +107,7 @@ internal sealed class SessionBar : Form {
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing) { watch.Dispose(); hint.Dispose(); }
+        if (disposing) { watch.Dispose(); hint.Dispose(); if (keys != null) keys.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -134,15 +137,18 @@ internal sealed class SessionBar : Form {
     }
 
     private void TrackStream() {
-        if (stream.HasExited) { Hide(); watch.Stop(); return; }
+        if (stream.HasExited) { Hide(); watch.Stop(); if (keys != null) keys.Remove(); return; }
         IntPtr foreground = GetForegroundWindow();
         uint pid;
         GetWindowThreadProcessId(foreground, out pid);
         if (pid != stream.Id || IsIconic(foreground)) {
+            if (keys != null) keys.Remove();
             if (Visible) { Hide(); SetExpanded(false); }
             return;
         }
         streamWindow = foreground;
+        // Stay ahead of Moonlight's keyboard hook: install on focus, refresh every few seconds.
+        if (keys != null && (!keys.Installed || keys.Age > TimeSpan.FromSeconds(3))) keys.Install(!keys.Installed);
         if (!showControls) return;
         if (!Visible) Show();
         SnapToStream();
@@ -253,5 +259,95 @@ internal static class StreamStop {
             // Kill raced with a normal exit, or access was denied; report what actually happened.
             try { return process.HasExited ? "closed" : "failed"; } catch (InvalidOperationException) { return "gone"; }
         }
+    }
+}
+
+// Tracks modifiers from raw low-level key events and recognises the app's own session keys:
+// Ctrl+Alt+1 (hide/show the session) and Ctrl+Alt+Shift+Q (disconnect). Kept separate so it can be tested.
+internal sealed class ComboTracker {
+    internal const int None = 0, Toggle = 1, Quit = 2, Swallow = 3;
+    private bool ctrlL, ctrlR, altL, altR, shiftL, shiftR;
+    private readonly HashSet<int> held = new HashSet<int>();
+
+    internal void Reset() { ctrlL = ctrlR = altL = altR = shiftL = shiftR = false; held.Clear(); }
+
+    internal int Feed(int vk, bool up) {
+        switch (vk) {
+            case 0x11: case 0xA2: ctrlL = !up; return None;
+            case 0xA3: ctrlR = !up; return None;
+            case 0x12: case 0xA4: altL = !up; return None;
+            case 0xA5: altR = !up; return None;
+            case 0x10: case 0xA0: shiftL = !up; return None;
+            case 0xA1: shiftR = !up; return None;
+        }
+        if (up) return held.Remove(vk) ? Swallow : None;
+        if (held.Contains(vk)) return Swallow; // key repeat of a combination already handled
+        bool ctrl = ctrlL || ctrlR, alt = altL || altR, shift = shiftL || shiftR;
+        if (ctrl && alt && !shift && vk == 0x31) { held.Add(vk); return Toggle; } // '1'
+        if (ctrl && alt && shift && vk == 0x51) { held.Add(vk); return Quit; }   // 'Q'
+        return None;
+    }
+}
+
+// While the stream window is in front, Moonlight (SDL keyboard grab) swallows Alt in its own low-level hook,
+// so Windows never sees Ctrl+Alt held: RegisterHotKey does not fire on this computer and the keys are sent to
+// the remote computer instead. Low-level hooks run newest first, so this hook is (re)installed after Moonlight's
+// whenever the stream window comes to the front and catches the app's keys before Moonlight does.
+internal sealed class SessionKeys : IDisposable {
+    private delegate IntPtr HookProc(int code, IntPtr message, IntPtr information);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KbdLowLevel { public uint Vk, Scan, Flags, Time; public UIntPtr Extra; }
+    [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int kind, HookProc callback, IntPtr module, uint thread);
+    [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr information);
+    [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string module);
+
+    private readonly HookProc callback;
+    private readonly ComboTracker tracker = new ComboTracker();
+    private readonly Control owner;
+    private readonly Action toggle, quit;
+    private IntPtr hook;
+    private DateTime installedAt;
+
+    internal SessionKeys(Control owner, Action toggle, Action quit) {
+        this.owner = owner; this.toggle = toggle; this.quit = quit;
+        callback = Hook;
+    }
+
+    internal bool Installed { get { return hook != IntPtr.Zero; } }
+    internal TimeSpan Age { get { return DateTime.UtcNow - installedAt; } }
+
+    // fresh: the stream window just came to the front, so stale modifier state is dropped.
+    internal void Install(bool fresh) {
+        Remove();
+        if (fresh) tracker.Reset();
+        hook = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0); // WH_KEYBOARD_LL
+        installedAt = DateTime.UtcNow;
+    }
+
+    internal void Remove() {
+        if (hook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(hook);
+        hook = IntPtr.Zero;
+    }
+
+    public void Dispose() { Remove(); }
+
+    private IntPtr Hook(int code, IntPtr message, IntPtr information) {
+        if (code >= 0) {
+            var raw = (KbdLowLevel)Marshal.PtrToStructure(information, typeof(KbdLowLevel));
+            int msg = message.ToInt32();
+            if ((raw.Flags & 0x10) == 0) { // ignore injected input
+                int result = tracker.Feed((int)raw.Vk, msg == 0x0101 || msg == 0x0105);
+                if (result == ComboTracker.Toggle) { Post(toggle); return (IntPtr)1; }
+                if (result == ComboTracker.Quit) { Post(quit); return (IntPtr)1; }
+                if (result == ComboTracker.Swallow) return (IntPtr)1;
+            }
+        }
+        return CallNextHookEx(hook, code, message, information);
+    }
+
+    private void Post(Action action) {
+        try { if (!owner.IsDisposed) owner.BeginInvoke(action); } catch (InvalidOperationException) { }
     }
 }

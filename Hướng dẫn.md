@@ -37,7 +37,7 @@ Mật khẩu ghép từ bản 0.6.1:
 - **Trợ giúp**: Xuất nhật ký (tệp zip trên Desktop, không chứa mã ghép hay mật khẩu), Sao chép chẩn đoán, Mở thư mục nhật ký, Gỡ cài đặt.
 - **Giới thiệu**: phiên bản, thành phần và giấy phép, Kiểm tra cập nhật (đọc bản phát hành mới nhất của kho GitHub; kho đang để riêng tư thì báo không kiểm tra được; app chỉ mở trang phát hành, không tự tải hay chạy gì).
 
-Phím tắt trong phiên: Ctrl+Alt+Shift+D về máy này, Q ngắt phiên, Z nhả chuột và bàn phím, X đổi toàn màn hình/cửa sổ, S bật/tắt số đo. **Ctrl+Alt+1** chuyển qua lại giữa máy đang ngồi và phiên (chưa có phiên thì kết nối máy chính, đặt bằng nút **Đặt làm máy chính** ở trang Kết nối). Ctrl+Alt+1 và Ctrl+Alt+Shift+Q do app nhận, không gửi sang máy đích. Win và Alt+Tab được gửi sang máy đích khi phiên toàn màn hình. Windows giữ Ctrl+Alt+Delete cho màn hình bảo mật nên không gửi được.
+Phím tắt trong phiên: Ctrl+Alt+Shift+D về máy này, Q ngắt phiên, Z nhả chuột và bàn phím, X đổi toàn màn hình/cửa sổ, S bật/tắt số đo. **Ctrl+Alt+1** ẩn phiên về màn hình máy đang ngồi, bấm lại để vào lại phiên. Ctrl+Alt+1 và Ctrl+Alt+Shift+Q do app nhận, không gửi sang máy đích. Win và Alt+Tab được gửi sang máy đích khi phiên toàn màn hình. Windows giữ Ctrl+Alt+Delete cho màn hình bảo mật nên không gửi được.
 
 Giới hạn đã biết: Sunshine phát một màn hình của máy đích mỗi phiên (chọn màn hình ở máy điều khiển thì được, chọn màn hình ở máy đích thì chưa). Nhiều máy đích cùng lúc: mỗi lúc một máy.
 
