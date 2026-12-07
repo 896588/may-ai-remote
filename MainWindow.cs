@@ -54,7 +54,8 @@ internal sealed class RemoteWindow : Form {
     private readonly PairingLimiter pairingLimiter = new PairingLimiter();
     private readonly PendingSweep pendingSweep = new PendingSweep();
     private Process pairProcess;
-    private bool passwordAsked, sweeping;
+    private bool passwordAsked, sweeping, ending, switching;
+    private bool mainHotkey;
 
     internal RemoteWindow(bool background, EventWaitHandle wakeSignal, string layoutRole = null) {
         startHidden = background;
@@ -304,7 +305,9 @@ internal sealed class RemoteWindow : Form {
         endButton.Click += delegate { EndStream(); };
         var pair = Theme.MakeButton(L.T("connect.pair"));
         pair.Click += async delegate { await PairVideo(pair); };
-        page.Controls.Add(Card(Theme.MakeLabel(L.T("connect.target"), null, 0, true), Row(server, find), Row(connectButton, endButton, pair)));
+        var setMain = Theme.MakeButton(L.T("connect.main.set"));
+        setMain.Click += async delegate { await SetMainTarget(setMain); };
+        page.Controls.Add(Card(Theme.MakeLabel(L.T("connect.target"), null, 0, true), Row(server, find), Row(connectButton, endButton, pair, setMain)));
 
         quality = Theme.MakeLabel("", "muted");
         var report = Theme.MakeButton(L.T("connect.report"));
@@ -487,6 +490,7 @@ internal sealed class RemoteWindow : Form {
         menu.Items.Add(L.F("tray.open", Brand.Name), null, delegate { ShowFromTray(); });
         menu.Items.Add(L.T("tray.connect"), null, delegate { ShowFromTray(); ShowPage("connect"); connectButton.PerformClick(); });
         menu.Items.Add(L.T("connect.end"), null, delegate { EndStream(); });
+        menu.Items.Add(new ToolStripMenuItem(L.T("tray.main"), null, delegate { SwitchToMain(); }) { ShortcutKeyDisplayString = MainHotkeyText });
         menu.Items.Add(L.T("tray.send"), null, delegate { ShowFromTray(); ShowPage("transfer"); PickAndSend(false); });
         trayLarge = new ToolStripMenuItem(L.T("tray.large"), null, delegate { if (clipboardSync != null) clipboardSync.SendPendingLarge(); trayLarge.Visible = false; }) { Visible = clipboardSync != null && clipboardSync.HasPendingLarge };
         menu.Items.Add(trayLarge);
@@ -716,12 +720,103 @@ internal sealed class RemoteWindow : Form {
         SetStatus(L.T("connect.golocal"));
     }
 
-    private void EndStream() {
+    private async void EndStream() { await StopStream(); }
+
+    // Disconnect: close every Moonlight window, kill it if it does not exit, then reset the session state
+    // right away instead of waiting for the next route check.
+    private async Task StopStream() {
+        Process process = videoProcess;
+        if (process == null) { UpdateSessionUi(); return; }
+        if (ending) return;
+        ending = true;
+        if (endButton != null) endButton.Enabled = false;
+        try {
+            SetStatus(L.T("connect.ending"));
+            string how = await Task.Run(() => StreamStop.Stop(process, 4000));
+            AppLog.Write("Disconnect requested: " + how);
+            if (sessionNote != null) sessionNote("Disconnect requested by user: " + how);
+            if (how == "failed") { SetStatus(L.T("connect.end.hint")); return; }
+            FinishSession(process);
+        } finally {
+            ending = false;
+            if (endButton != null) endButton.Enabled = true;
+        }
+    }
+
+    // Returns the app to the idle state once the stream process is gone. Safe to call more than once.
+    private void FinishSession(Process process) {
+        routeWatch.Stop();
+        placement.Stop();
+        StopTypingBridge();
+        if (link == null) clipboardTarget = null;
+        if (sessionBar != null) { sessionBar.Dispose(); sessionBar = null; }
+        if (status != null && status.Text == L.T("connect.ending")) SetStatus(L.T("connect.ended"));
+        if (process != null && videoProcess == process) { videoProcess = null; Balloon(L.T("toast.ended"), L.T("connect.ended")); AppLog.Write("Session ended."); }
+        UpdateSessionUi();
+        RefreshQuality();
+    }
+
+    // ---------------- main computer ----------------
+
+    private const int MainHotkeyId = 0x4D4C;
+    internal const string MainHotkeyText = "Ctrl+Alt+Shift+Home";
+    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
+
+    // Ctrl+Alt+Shift+Home works system-wide, also while the stream window has focus: Moonlight's own
+    // shortcuts are Ctrl+Alt+Shift + letters, and Windows consumes a registered hotkey, so it never reaches the remote.
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        if (layoutRole != null) return;
+        mainHotkey = RegisterHotKey(Handle, MainHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, 0x24); // Alt|Ctrl|Shift|NoRepeat, VK_HOME
+        if (!mainHotkey) AppLog.Write("Main computer hotkey " + MainHotkeyText + " is taken by another app.");
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e) {
+        if (mainHotkey) { UnregisterHotKey(Handle, MainHotkeyId); mainHotkey = false; }
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x0312 && m.WParam.ToInt32() == MainHotkeyId) { SwitchToMain(); return; } // WM_HOTKEY
+        base.WndProc(ref m);
+    }
+
+    private async Task SetMainTarget(Button button) {
+        button.Enabled = false;
+        try {
+            string selected = SelectedTarget();
+            if (String.IsNullOrEmpty(selected)) { SetStatus(L.T("connect.main.none")); return; }
+            string target = await Task.Run(() => PrivateRoute.ResolvePeer(selected));
+            settings.Set("mainTarget", target);
+            SaveSettings();
+            SetStatus(L.F("connect.main.saved", target, MainHotkeyText));
+        } catch (Exception ex) { SetStatus(ex.GetBaseException().Message); }
+        finally { button.Enabled = true; }
+    }
+
+    // Same path as the Connect button: back to the open stream if it already shows the main computer,
+    // otherwise disconnect the current session and connect to the main computer.
+    private async void SwitchToMain() {
+        string main = settings.Get("mainTarget", "");
+        if (main.Length == 0) { ShowFromTray(); ShowPage("connect"); SetStatus(L.F("connect.main.none.key", MainHotkeyText)); return; }
+        if (switching) return;
+        switching = true;
         try {
             Process process = videoProcess;
-            if (process != null && !process.HasExited)
-                SetStatus(process.CloseMainWindow() ? L.T("connect.ending") : L.T("connect.end.hint"));
-        } catch (InvalidOperationException) { }
+            bool live = process != null && !process.HasExited;
+            if (live && videoPeer == main) {
+                if (sessionBar == null || !sessionBar.ReturnToStream()) { ShowFromTray(); SetStatus(L.T("connect.return.hint")); }
+                return;
+            }
+            SetStatus(L.F("connect.main.switching", main));
+            if (live) await StopStream();
+            if (videoProcess != null) return; // still running: StopStream already said why
+            server.SelectedIndex = -1;
+            server.Text = main;
+            OpenDesktop();
+        } catch (InvalidOperationException) {
+        } finally { switching = false; }
     }
 
     private async Task<string> RemoteAction(string action) {
@@ -1004,14 +1099,7 @@ internal sealed class RemoteWindow : Form {
     private async void GuardRoute(object sender, EventArgs args) {
         Process process = videoProcess;
         if (process == null || process.HasExited) {
-            routeWatch.Stop();
-            StopTypingBridge();
-            if (link == null) clipboardTarget = null;
-            if (sessionBar != null) { sessionBar.Dispose(); sessionBar = null; }
-            if (status.Text == L.T("connect.ending")) SetStatus(L.T("connect.ended"));
-            if (process != null) { videoProcess = null; Balloon(L.T("toast.ended"), L.T("connect.ended")); AppLog.Write("Session ended."); }
-            UpdateSessionUi();
-            RefreshQuality();
+            FinishSession(process);
             return;
         }
         if (watching) return;
@@ -1023,7 +1111,7 @@ internal sealed class RemoteWindow : Form {
             if (direct) routeMisses = 0;
             else if (++routeMisses >= 2 && videoProcess == process && !process.HasExited) {
                 if (sessionNote != null) sessionNote("Route interruption: direct path lost");
-                if (!process.CloseMainWindow()) process.Kill();
+                await Task.Run(() => StreamStop.Stop(process, 3000));
                 SetStatus(L.T("connect.route.lost"));
                 Balloon(L.T("toast.lost"), L.T("connect.route.lost"));
                 AppLog.Write("Session stopped: direct route lost.");

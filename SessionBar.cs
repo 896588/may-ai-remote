@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -176,15 +177,68 @@ internal sealed class SessionBar : Form {
     }
 
     internal bool ReturnToStream() {
-        if (!OwnsStreamWindow()) return false;
+        if (!OwnsStreamWindow() && !FindStreamWindow()) return false;
         if (IsIconic(streamWindow)) ShowWindowAsync(streamWindow, 9); // SW_RESTORE
         SetForegroundWindow(streamWindow);
         return true;
+    }
+
+    // The bar learns the stream window only while it is in front; after Ctrl+Alt+Shift+D it may never have.
+    private bool FindStreamWindow() {
+        try {
+            if (stream == null || stream.HasExited) return false;
+            var windows = StreamStop.Windows(stream.Id);
+            if (windows.Count == 0) return false;
+            streamWindow = windows[0];
+            return true;
+        } catch (InvalidOperationException) { return false; }
     }
 
     private bool OwnsStreamWindow() {
         uint process;
         return stream != null && !stream.HasExited && IsWindow(streamWindow) &&
             GetWindowThreadProcessId(streamWindow, out process) != 0 && process == stream.Id;
+    }
+}
+
+// Ends a stream process for real. Process.CloseMainWindow only reaches the one window .NET cached as
+// "main" (often stale or zero once Moonlight recreates or minimizes its SDL window), and nothing killed a
+// stream that ignored the close, so "Ngắt phiên" could leave the session running. This asks every
+// top-level window of the process to close, waits, then kills the process if it is still alive.
+internal static class StreamStop {
+    private delegate bool WindowVisitor(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visitor, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    // Top-level windows of a process; visible ones first.
+    internal static List<IntPtr> Windows(int processId) {
+        var visible = new List<IntPtr>();
+        var hidden = new List<IntPtr>();
+        EnumWindows((window, data) => {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == processId) (IsWindowVisible(window) ? visible : hidden).Add(window);
+            return true;
+        }, IntPtr.Zero);
+        visible.AddRange(hidden);
+        return visible;
+    }
+
+    // Returns "closed" (exited after WM_CLOSE), "killed" or "gone" (already exited).
+    internal static string Stop(Process process, int graceMs) {
+        try {
+            if (process.HasExited) return "gone";
+            foreach (IntPtr window in Windows(process.Id)) PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
+            if (process.WaitForExit(graceMs)) return "closed";
+            process.Kill();
+            process.WaitForExit(5000);
+            return "killed";
+        } catch (InvalidOperationException) { return "gone"; }
+        catch (System.ComponentModel.Win32Exception) {
+            // Kill raced with a normal exit, or access was denied; report what actually happened.
+            try { return process.HasExited ? "closed" : "failed"; } catch (InvalidOperationException) { return "gone"; }
+        }
     }
 }
