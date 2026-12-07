@@ -44,6 +44,22 @@ internal static class Theme {
         DwmSetWindowAttribute(form.Handle, 20, ref value, 4); // DWMWA_USE_IMMERSIVE_DARK_MODE (Windows 10 2004+)
     }
 
+    // Display scale of this per-monitor-aware process. Control.DeviceDpi stays 96 on .NET Framework unless
+    // app.config opts in, so it cannot be used: at 175 % it would leave every pixel size at 100 %.
+    private static float scale;
+    internal static float Scale {
+        get {
+            if (scale <= 0) {
+                try { using (var g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96f; } catch (Exception) { scale = 1f; }
+                if (scale < 1f) scale = 1f;
+            }
+            return scale;
+        }
+    }
+
+    internal static int Px(int value) { return (int)Math.Round(value * Scale); }
+    internal static Padding Pad(int left, int top, int right, int bottom) { return new Padding(Px(left), Px(top), Px(right), Px(bottom)); }
+
     internal static void Prepare(Form form) {
         form.Font = new Font("Segoe UI", 10f);
         form.AutoScaleDimensions = new SizeF(96f, 96f);
@@ -119,13 +135,13 @@ internal static class Theme {
     }
 
     internal static Button MakeButton(string text, string kind = null) {
-        var button = new Button { Text = text, AutoSize = true, Tag = kind, Padding = new Padding(8, 2, 8, 2), Margin = new Padding(0, 0, 8, 6) };
+        var button = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Tag = kind, Padding = Theme.Pad(8, 2, 8, 2), Margin = Theme.Pad(0, 0, 8, 6) };
         StyleButton(button);
         return button;
     }
 
     internal static Label MakeLabel(string text, string kind = null, float size = 0, bool bold = false) {
-        var label = new Label { Text = text, AutoSize = true, Tag = kind, MaximumSize = new Size(600, 0), Margin = new Padding(0, 2, 0, 4) };
+        var label = new Label { Text = text, AutoSize = true, Tag = kind, MaximumSize = new Size(Theme.Px(600), 0), Margin = Theme.Pad(0, 2, 0, 4) };
         if (size > 0 || bold) label.Font = new Font(bold ? "Segoe UI Semibold" : "Segoe UI", size > 0 ? size : 10f);
         Style(label);
         return label;

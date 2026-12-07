@@ -66,8 +66,9 @@ internal sealed class RemoteWindow : Form {
         Theme.Refresh();
         Text = Brand.Name;
         Theme.Prepare(this);
-        ClientSize = new Size(1000, 680);
-        MinimumSize = new Size(900, 620);
+        Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        ClientSize = new Size(Math.Min(Theme.Px(1000), area.Width * 9 / 10), Math.Min(Theme.Px(680), area.Height * 9 / 10));
+        MinimumSize = new Size(Math.Min(Theme.Px(860), area.Width), Math.Min(Theme.Px(560), area.Height));
         StartPosition = FormStartPosition.CenterScreen;
         AllowDrop = true;
         DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
@@ -158,13 +159,13 @@ internal sealed class RemoteWindow : Form {
     private void BuildUi() {
         Theme.Apply(this);
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 212));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Theme.Px(212)));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         Controls.Add(grid);
 
-        var side = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 18, 10, 10), Margin = Padding.Empty, Tag = "nav" };
-        var brand = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(4, 0, 0, 22) };
-        var mark = new PictureBox { Size = new Size(32, 32), SizeMode = PictureBoxSizeMode.Zoom, Margin = new Padding(0, 2, 8, 0), Tag = "keep", BackColor = Color.Transparent };
+        var side = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = Theme.Pad(14, 18, 10, 10), Margin = Padding.Empty, Tag = "nav" };
+        var brand = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Theme.Pad(4, 0, 0, 22) };
+        var mark = new PictureBox { Size = new Size(Theme.Px(32), Theme.Px(32)), SizeMode = PictureBoxSizeMode.Zoom, Margin = Theme.Pad(0, 2, 8, 0), Tag = "keep", BackColor = Color.Transparent };
         try { using (var icon = new Icon(Icon, 48, 48)) mark.Image = icon.ToBitmap(); } catch (Exception) { }
         brand.Controls.Add(mark);
         brand.Controls.Add(Theme.MakeLabel(Brand.Name, null, 15f, true));
@@ -172,10 +173,10 @@ internal sealed class RemoteWindow : Form {
         foreach (string page in Pages) {
             var item = Theme.MakeButton(L.T("nav." + page), "navitem");
             item.AutoSize = false;
-            item.Size = new Size(184, 40);
+            item.Size = new Size(Theme.Px(184), Theme.Px(40));
             item.TextAlign = ContentAlignment.MiddleLeft;
-            item.Padding = new Padding(12, 0, 0, 0);
-            item.Margin = new Padding(0, 0, 0, 4);
+            item.Padding = Theme.Pad(12, 0, 0, 0);
+            item.Margin = Theme.Pad(0, 0, 0, 4);
             string name = page;
             item.Click += delegate { ShowPage(name); };
             nav[page] = item;
@@ -184,17 +185,17 @@ internal sealed class RemoteWindow : Form {
         side.Controls.Add(Theme.MakeLabel(L.F("about.version", Brand.Version), "muted"));
         grid.Controls.Add(side, 0, 0);
 
-        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(26, 18, 26, 12), Margin = Padding.Empty };
+        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = Theme.Pad(26, 18, 26, 12), Margin = Padding.Empty };
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         pageTitle = Theme.MakeLabel("", null, 19f, true);
-        pageTitle.Margin = new Padding(0, 0, 0, 10);
+        pageTitle.Margin = Theme.Pad(0, 0, 0, 10);
         right.Controls.Add(pageTitle, 0, 0);
         content = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         right.Controls.Add(content, 0, 1);
         status = Theme.MakeLabel(L.T("status.idle"), "muted");
-        status.Margin = new Padding(0, 8, 0, 0);
+        status.Margin = Theme.Pad(0, 8, 0, 0);
         right.Controls.Add(status, 0, 2);
         grid.Controls.Add(right, 1, 0);
 
@@ -225,35 +226,57 @@ internal sealed class RemoteWindow : Form {
     }
 
     private static FlowLayoutPanel Page() {
-        return new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0, 0, 12, 0) };
+        var page = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = Theme.Pad(0, 0, 12, 0) };
+        // Every card as wide as the page, so the right edges line up and text uses the room it has.
+        page.ClientSizeChanged += delegate { FitCards(page); };
+        page.VisibleChanged += delegate { if (page.Visible) FitCards(page); };
+        return page;
+    }
+
+    private static void FitCards(FlowLayoutPanel page) {
+        int width = page.ClientSize.Width - page.Padding.Horizontal;
+        if (width <= 0) return;
+        page.SuspendLayout();
+        foreach (Control card in page.Controls) {
+            int w = Math.Max(width - card.Margin.Horizontal, 200);
+            if (!card.AutoSize) { card.Width = w; continue; } // the fixed-height drop zone
+            card.MinimumSize = new Size(w, 0);
+            card.MaximumSize = new Size(w, 0);
+            int inner = w - card.Padding.Horizontal;
+            foreach (Control child in card.Controls) {
+                if (child is Label) child.MaximumSize = new Size(inner, 0);
+                else if (child is FlowLayoutPanel && ((FlowLayoutPanel)child).WrapContents) child.MaximumSize = new Size(inner, 0);
+            }
+        }
+        page.ResumeLayout(true);
     }
 
     private static Panel Card(params Control[] children) {
         var card = new FlowLayoutPanel {
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-            Padding = new Padding(16, 12, 16, 10), Margin = new Padding(0, 0, 0, 12), Tag = "card", MinimumSize = new Size(620, 0)
+            Padding = Theme.Pad(16, 12, 16, 10), Margin = Theme.Pad(0, 0, 0, 12), Tag = "card", MinimumSize = new Size(Theme.Px(620), 0)
         };
         foreach (var child in children) card.Controls.Add(child);
         return card;
     }
 
     private static FlowLayoutPanel Row(params Control[] controls) {
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 2, 0, 2), MaximumSize = new Size(720, 0) };
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Theme.Pad(0, 2, 0, 2), MaximumSize = new Size(Theme.Px(720), 0) };
         foreach (var c in controls) row.Controls.Add(c);
         return row;
     }
 
     private static Control Field(string label, params Control[] controls) {
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 1, 0, 1) };
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Theme.Pad(0, 1, 0, 1) };
         var text = Theme.MakeLabel(label);
-        text.AutoSize = false; text.Width = 175; text.Height = 30; text.TextAlign = ContentAlignment.MiddleLeft;
+        text.AutoSize = false; text.Width = Theme.Px(175); text.Height = Theme.Px(30); text.TextAlign = ContentAlignment.MiddleLeft;
         row.Controls.Add(text);
-        foreach (var c in controls) { c.Margin = new Padding(0, 3, 8, 3); row.Controls.Add(c); }
+        foreach (var c in controls) { c.Margin = Theme.Pad(0, 3, 8, 3); row.Controls.Add(c); }
         return row;
     }
 
     private ComboBox Choice(string key, string fallback, params string[] values) {
-        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.Px(330) };
         foreach (string v in values) {
             string labelKey = "opt." + key + "." + v.Replace('.', '_');
             string label = L.T(labelKey);
@@ -266,7 +289,7 @@ internal sealed class RemoteWindow : Form {
     }
 
     private CheckBox Toggle(string key, bool fallback, string text) {
-        var box = new CheckBox { Text = text, AutoSize = true, Checked = settings.Flag(key, fallback), Margin = new Padding(0, 4, 0, 4) };
+        var box = new CheckBox { Text = text, AutoSize = true, Checked = settings.Flag(key, fallback), Margin = Theme.Pad(0, 4, 0, 4) };
         box.CheckedChanged += delegate { settings.Set(key, box.Checked); SaveSettings(); };
         return box;
     }
@@ -289,13 +312,13 @@ internal sealed class RemoteWindow : Form {
         pillDetail = Theme.MakeLabel("", "muted");
         page.Controls.Add(Card(pill, pillDetail));
 
-        server = new ComboBox { Width = 300, AccessibleName = L.T("connect.target") };
+        server = new ComboBox { Width = Theme.Px(300), AccessibleName = L.T("connect.target") };
         server.Text = settings.Get("target", "");
         lastVideoTarget = settings.Get("target", "");
         var find = Theme.MakeButton(L.T("connect.find"));
         find.Click += async delegate { await FindDevices(find); };
         connectButton = Theme.MakeButton(L.T("connect.connect"), "primary");
-        connectButton.Padding = new Padding(18, 6, 18, 6);
+        connectButton.Padding = Theme.Pad(18, 6, 18, 6);
         connectButton.Click += delegate {
             Process process = videoProcess;
             if (process == null || process.HasExited) OpenDesktop();
@@ -332,8 +355,8 @@ internal sealed class RemoteWindow : Form {
     private Control BuildTransfer() {
         var page = Page();
         var drop = new Label {
-            Text = L.T("transfer.drop"), AutoSize = false, Size = new Size(620, 130), TextAlign = ContentAlignment.MiddleCenter,
-            BorderStyle = BorderStyle.FixedSingle, AllowDrop = true, Margin = new Padding(0, 0, 0, 10), Tag = "card"
+            Text = L.T("transfer.drop"), AutoSize = false, Size = new Size(Theme.Px(620), Theme.Px(130)), TextAlign = ContentAlignment.MiddleCenter,
+            BorderStyle = BorderStyle.FixedSingle, AllowDrop = true, Margin = Theme.Pad(0, 0, 0, 10), Tag = "card"
         };
         drop.DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
         drop.DragDrop += (s, e) => SendFiles(e.Data.GetData(DataFormats.FileDrop) as string[]);
@@ -344,7 +367,7 @@ internal sealed class RemoteWindow : Form {
         pickFolder.Click += delegate { PickAndSend(true); };
         var received = Theme.MakeButton(L.T("transfer.received"));
         received.Click += delegate { OpenFolder(Path.Combine(AppPaths.Root, "Received")); };
-        transferProgress = new ProgressBar { Width = 580, Height = 14, Visible = false, Margin = new Padding(0, 8, 0, 4) };
+        transferProgress = new ProgressBar { Width = Theme.Px(580), Height = Theme.Px(14), Visible = false, Margin = Theme.Pad(0, 8, 0, 4) };
         transferStatus = Theme.MakeLabel("", "muted");
         page.Controls.Add(Card(Row(pickFiles, pickFolder, received), transferProgress, transferStatus));
         clipboardStatus = Theme.MakeLabel(L.T("clip.waiting"), "muted");
@@ -360,7 +383,7 @@ internal sealed class RemoteWindow : Form {
         language.SelectedIndexChanged += delegate { L.Use(settings.Get("language", "vi")); RebuildUi(); };
         var theme = Choice("theme", "system", "system", "light", "dark");
         theme.SelectedIndexChanged += delegate { Theme.Choice = settings.Get("theme", "system"); Theme.Refresh(); RebuildUi(); };
-        var startup = new CheckBox { Text = L.T("settings.startup"), AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var startup = new CheckBox { Text = L.T("settings.startup"), AutoSize = true, Margin = Theme.Pad(0, 4, 0, 4) };
         try { startup.Checked = StartWithWindows.Enabled; } catch (Exception) { }
         startup.CheckedChanged += delegate {
             try { StartWithWindows.Set(startup.Checked); } catch (Exception ex) { SetStatus(ex.GetBaseException().Message); }
@@ -371,7 +394,7 @@ internal sealed class RemoteWindow : Form {
         changePassword.Click += delegate { if (AskPassword()) { passwordState.Text = L.T("password.set"); changePassword.Text = L.T("password.change"); } };
         page.Controls.Add(Card(Theme.MakeLabel(L.T("password.title"), null, 0, true), passwordState, Row(changePassword)));
 
-        var resolution = new ComboBox { Width = 330 };
+        var resolution = new ComboBox { Width = Theme.Px(330) };
         resolution.Items.Add(new Option("auto", L.T("opt.resolution.auto")));
         foreach (string size in new[] { "1920x1080", "1920x1200", "2560x1440", "2560x1600", "3840x2160" }) resolution.Items.Add(new Option(size, size));
         string chosen = settings.Get("resolution", "auto");
@@ -379,7 +402,7 @@ internal sealed class RemoteWindow : Form {
         if (resolution.SelectedItem == null) resolution.Text = chosen;
         resolution.SelectedIndexChanged += delegate { if (resolution.SelectedItem != null) { settings.Set("resolution", ((Option)resolution.SelectedItem).Value); SaveSettings(); } };
         resolution.Leave += delegate { if (resolution.SelectedItem == null && resolution.Text.Trim().Length > 0) { settings.Set("resolution", resolution.Text.Trim()); SaveSettings(); } };
-        var monitors = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 330 };
+        var monitors = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = Theme.Px(330) };
         var screens = Screen.AllScreens;
         for (int i = 0; i < screens.Length; i++)
             monitors.Items.Add(new Option(screens[i].DeviceName, L.F("opt.monitor", i + 1, screens[i].Bounds.Width + "×" + screens[i].Bounds.Height) + (screens[i].Primary ? " · " + L.T("opt.monitor.primary") : "")));
@@ -404,7 +427,7 @@ internal sealed class RemoteWindow : Form {
             Toggle("typingBridge", true, L.T("settings.typing")),
             Theme.MakeLabel(L.T("settings.typing.hint"), "muted")));
         if (IsHost && !AppPaths.UseCurrentDisplay) {
-            var hostMode = new TextBox { Width = 160, AccessibleName = L.T("settings.virtual") };
+            var hostMode = new TextBox { Width = Theme.Px(160), AccessibleName = L.T("settings.virtual") };
             var apply = Theme.MakeButton(L.T("settings.apply"));
             apply.Click += async delegate { await SetHostMode(apply, hostMode.Text); };
             page.Controls.Add(Card(Theme.MakeLabel(L.T("settings.host"), null, 0, true), Field(L.T("settings.virtual"), hostMode, apply), Theme.MakeLabel(L.T("settings.virtual.hint"), "muted")));
@@ -759,16 +782,16 @@ internal sealed class RemoteWindow : Form {
     // ---------------- main computer ----------------
 
     private const int MainHotkeyId = 0x4D4C;
-    internal const string MainHotkeyText = "Ctrl+Alt+Shift+Home";
+    internal const string MainHotkeyText = "Ctrl+Alt+1";
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
 
-    // Ctrl+Alt+Shift+Home works system-wide, also while the stream window has focus: Moonlight's own
-    // shortcuts are Ctrl+Alt+Shift + letters, and Windows consumes a registered hotkey, so it never reaches the remote.
+    // Ctrl+Alt+1 is pressed with the left hand alone and works system-wide, also while the stream window has focus:
+    // Moonlight's own shortcuts are Ctrl+Alt+Shift + letters, and Windows consumes a registered hotkey, so it never reaches the remote.
     protected override void OnHandleCreated(EventArgs e) {
         base.OnHandleCreated(e);
         if (layoutRole != null) return;
-        mainHotkey = RegisterHotKey(Handle, MainHotkeyId, 0x0001 | 0x0002 | 0x0004 | 0x4000, 0x24); // Alt|Ctrl|Shift|NoRepeat, VK_HOME
+        mainHotkey = RegisterHotKey(Handle, MainHotkeyId, 0x0001 | 0x0002 | 0x4000, 0x31); // Alt|Ctrl|NoRepeat, '1'
         if (!mainHotkey) AppLog.Write("Main computer hotkey " + MainHotkeyText + " is taken by another app.");
     }
 

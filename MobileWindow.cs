@@ -22,22 +22,22 @@ internal sealed class DeviceAccessWindow : Form {
         this.mobileOnly = mobileOnly;
         Text = mobileOnly ? L.T("access.phone.title") : L.T("access.title");
         Theme.Prepare(this);
-        ClientSize = new Size(615, mobileOnly ? 475 : 320);
+        ClientSize = new Size(Theme.Px(615), Theme.Px(mobileOnly ? 475 : 320));
         StartPosition = FormStartPosition.CenterParent;
         var layout = new FlowLayoutPanel {
-            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(22), AutoScroll = true
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = Theme.Pad(22, 22, 22, 22), AutoScroll = true
         };
         layout.Controls.Add(Theme.MakeLabel(Text, null, 18f, true));
         IPAddress local = ClipboardLink.FindLocal();
         var address = Theme.MakeLabel(local == null ? L.T("access.network.off") : L.F("net.address", local), "muted");
-        address.Margin = new Padding(3, 7, 3, 12);
+        address.Margin = Theme.Pad(3, 7, 3, 12);
         layout.Controls.Add(address);
         if (mobileOnly) {
             layout.Controls.Add(new Label {
                 Text = L.T("access.phone.hint"),
-                AutoSize = true, MaximumSize = new Size(525, 0), Margin = new Padding(3, 0, 3, 9)
+                AutoSize = true, MaximumSize = new Size(Theme.Px(525), 0), Margin = Theme.Pad(3, 0, 3, 9)
             });
-            var links = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
+            var links = new FlowLayoutPanel { AutoSize = true, Margin = Theme.Pad(0, 0, 0, 12) };
             var download = Theme.MakeButton(L.T("access.phone.download"));
             download.Click += delegate {
                 try { Process.Start(new ProcessStartInfo("https://moonlight-stream.org/") { UseShellExecute = true }); }
@@ -54,19 +54,19 @@ internal sealed class DeviceAccessWindow : Form {
             layout.Controls.Add(links);
         }
         phones.DropDownStyle = ComboBoxStyle.DropDownList;
-        phones.Width = 265;
-        pin.Width = 90;
+        phones.Width = Theme.Px(265);
+        pin.Width = Theme.Px(90);
         pin.MaxLength = 4;
         var devices = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         devices.Controls.Add(phones); devices.Controls.Add(allow); devices.Controls.Add(refresh);
         layout.Controls.Add(devices);
         var confirms = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        confirms.Controls.Add(new Label { Text = L.T("access.pin"), Height = 29, AutoSize = false, Width = 117, TextAlign = ContentAlignment.MiddleLeft });
+        confirms.Controls.Add(new Label { Text = L.T("access.pin"), Height = Theme.Px(29), AutoSize = false, Width = Theme.Px(117), TextAlign = ContentAlignment.MiddleLeft });
         confirms.Controls.Add(pin); confirms.Controls.Add(approve);
         layout.Controls.Add(confirms);
         hint.AutoSize = true;
-        hint.MaximumSize = new Size(535, 0);
-        hint.Margin = new Padding(3, 10, 3, 3);
+        hint.MaximumSize = new Size(Theme.Px(535), 0);
+        hint.Margin = Theme.Pad(3, 10, 3, 3);
         layout.Controls.Add(hint);
         Controls.Add(layout);
         Theme.Apply(this);

@@ -12,14 +12,14 @@ internal sealed class DisplayChoiceWindow : Form {
         Text = L.T("display.title");
         Theme.Prepare(this);
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(575, 222);
-        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(22) };
+        ClientSize = new Size(Theme.Px(575), Theme.Px(222));
+        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = Theme.Pad(22, 22, 22, 22) };
         layout.Controls.Add(Theme.MakeLabel(L.T("display.heading"), null, 16f, true));
         var current = new RadioButton { Text = L.T("display.current"), AutoSize = true, Checked = true };
         var virtualDisplay = new RadioButton { Text = L.T("display.virtual"), AutoSize = true };
         layout.Controls.Add(current);
         layout.Controls.Add(virtualDisplay);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Theme.Pad(0, 8, 0, 0) };
         var accept = Theme.MakeButton(L.T("common.continue"), "primary");
         accept.DialogResult = DialogResult.OK;
         var cancel = Theme.MakeButton(L.T("common.cancel"));
@@ -40,16 +40,16 @@ internal sealed class ReportWindow : Form {
         Text = L.T("report.title");
         Theme.Prepare(this);
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(775, 460);
-        MinimumSize = new Size(530, 360);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(20) };
+        ClientSize = new Size(Theme.Px(775), Theme.Px(460));
+        MinimumSize = new Size(Theme.Px(530), Theme.Px(360));
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = Theme.Pad(20, 20, 20, 20) };
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var text = new TextBox {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Text = SessionMetrics.ForDisplay(report)
         };
         layout.Controls.Add(text);
-        var actions = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 10, 0, 0) };
+        var actions = new FlowLayoutPanel { AutoSize = true, Margin = Theme.Pad(0, 10, 0, 0) };
         var copy = Theme.MakeButton(L.T("common.copy"));
         copy.Click += delegate {
             try { Clipboard.SetText(text.Text); copy.Text = L.T("common.copied"); }
@@ -70,22 +70,22 @@ internal sealed class ReportWindow : Form {
 
 // Two password boxes (typed twice) used by setup and by the pairing password window.
 internal sealed class PasswordInputs : FlowLayoutPanel {
-    internal readonly TextBox First = new TextBox { UseSystemPasswordChar = true, Width = 260 };
-    internal readonly TextBox Second = new TextBox { UseSystemPasswordChar = true, Width = 260 };
+    internal readonly TextBox First = new TextBox { UseSystemPasswordChar = true, Width = Theme.Px(260) };
+    internal readonly TextBox Second = new TextBox { UseSystemPasswordChar = true, Width = Theme.Px(260) };
 
     internal PasswordInputs() {
-        FlowDirection = FlowDirection.TopDown; WrapContents = false; AutoSize = true; Margin = new Padding(0, 6, 0, 0);
+        FlowDirection = FlowDirection.TopDown; WrapContents = false; AutoSize = true; Margin = Theme.Pad(0, 6, 0, 0);
         Controls.Add(Line(L.T("password.new"), First));
         Controls.Add(Line(L.T("password.again"), Second));
-        var show = new CheckBox { Text = L.T("password.show"), AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+        var show = new CheckBox { Text = L.T("password.show"), AutoSize = true, Margin = Theme.Pad(0, 2, 0, 0) };
         show.CheckedChanged += delegate { First.UseSystemPasswordChar = Second.UseSystemPasswordChar = !show.Checked; };
         Controls.Add(show);
     }
 
     private static Control Line(string label, TextBox box) {
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
-        row.Controls.Add(new Label { Text = label, AutoSize = false, Width = 150, Height = 28, TextAlign = ContentAlignment.MiddleLeft });
-        box.Margin = new Padding(0, 3, 0, 3);
+        row.Controls.Add(new Label { Text = label, AutoSize = false, Width = Theme.Px(150), Height = Theme.Px(28), TextAlign = ContentAlignment.MiddleLeft });
+        box.Margin = Theme.Pad(0, 3, 0, 3);
         row.Controls.Add(box);
         return row;
     }
@@ -108,17 +108,17 @@ internal sealed class PairingPasswordWindow : Form {
         Text = L.T("password.title");
         Theme.Prepare(this);
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(560, 440);
-        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(22), AutoScroll = true };
+        ClientSize = new Size(Theme.Px(560), Theme.Px(440));
+        var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = Theme.Pad(22, 22, 22, 22), AutoScroll = true };
         layout.Controls.Add(Theme.MakeLabel(L.T("password.title"), null, 16f, true));
         var hint = Theme.MakeLabel(L.T("password.hint"), "muted");
-        hint.MaximumSize = new Size(500, 0);
+        hint.MaximumSize = new Size(Theme.Px(500), 0);
         layout.Controls.Add(hint);
         var inputs = new PasswordInputs();
         layout.Controls.Add(inputs);
         var problem = Theme.MakeLabel("", "muted");
         layout.Controls.Add(problem);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
+        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Theme.Pad(0, 8, 0, 0) };
         var save = Theme.MakeButton(L.T("password.save"), "primary");
         var later = Theme.MakeButton(L.T("password.later"));
         later.DialogResult = DialogResult.Cancel;

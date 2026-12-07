@@ -46,7 +46,7 @@ internal sealed class SessionBar : Form {
         };
         toggle = MakeButton("");
         toggle.AutoSize = false;
-        toggle.Width = 38;
+        toggle.Width = Theme.Px(38);
         toggle.Paint += delegate(object sender, PaintEventArgs args) {
             float x = toggle.ClientSize.Width / 2f;
             float y = toggle.ClientSize.Height / 2f;
@@ -154,7 +154,7 @@ internal sealed class SessionBar : Form {
     internal void SetExpanded(bool value) {
         expanded = value;
         actions.Visible = value;
-        toggle.Height = (value ? 28 : 19) * DeviceDpi / 96;
+        toggle.Height = Theme.Px(value ? 28 : 19);
         toggle.Invalidate();
         row.Padding = value ? new Padding(3) : Padding.Empty;
         toggle.AccessibleName = value ? L.T("bar.close") : L.T("bar.open");
