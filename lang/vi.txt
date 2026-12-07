@@ -302,6 +302,7 @@ err.retry = Chưa làm được. Hãy thử lại.
 err.target = Máy đích không hợp lệ.
 err.video = Cấu hình video không hợp lệ.
 err.resolution = Nhập độ phân giải dạng 2560x1600, dùng hai số chẵn.
+err.admin.task = Không đổi được tác vụ khởi động cùng Windows. Mở lại app rồi thử lại.
 err.code = Mã ghép phải có 64 ký tự hex.
 err.closing = App đang đóng.
 err.action = Thao tác không hợp lệ.

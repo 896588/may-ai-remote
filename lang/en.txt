@@ -288,6 +288,7 @@ err.retry = That did not work. Try again.
 err.target = Invalid remote computer.
 err.video = Invalid video settings.
 err.resolution = Enter a resolution like 2560x1600, using even numbers.
+err.admin.task = Could not change the sign-in task. Reopen the app and try again.
 err.code = The pairing code must be 64 hex characters.
 err.closing = The app is closing.
 err.action = Invalid action.

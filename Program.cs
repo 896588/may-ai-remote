@@ -103,6 +103,11 @@ internal static class Program
 		try { Migration.Run(AppPaths.LegacyRoot, AppPaths.Root); }
 		catch (Exception ex) { AppLog.Write("Migration failed: " + ex.Message); }
 		bool background = args.Contains("--background") || args.Contains("--host-background");
+		if (Elevation.Wanted && !Elevation.IsElevated && Elevation.Relaunch(background))
+		{
+			AppLog.Write("Handed over to the administrator task (" + (background ? Elevation.LogonTask : Elevation.OpenTask) + ").");
+			return 0;
+		}
 		using (var wake = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\" + Brand.Id + ".Wake"))
 		{
 			bool createdNew;

@@ -107,17 +107,71 @@ internal sealed class Settings {
 internal static class StartWithWindows {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
+    // Host: the sign-in scheduled task (runs with administrator rights). Client: the Run key.
     internal static bool Enabled {
         get {
+            string state = Elevation.TaskState(Elevation.LogonTask);
+            if (state != null) return state.IndexOf("Disabled", StringComparison.OrdinalIgnoreCase) < 0;
             using (var run = Registry.CurrentUser.OpenSubKey(Key)) return run != null && run.GetValue(Brand.Id) != null;
         }
     }
 
     internal static void Set(bool enable) {
+        if (Elevation.TaskState(Elevation.LogonTask) != null) {
+            if (Elevation.Schtasks("/Change /TN \"" + Elevation.LogonTask + "\" " + (enable ? "/ENABLE" : "/DISABLE")) != 0)
+                throw new InvalidOperationException(L.T("err.admin.task"));
+            return;
+        }
         using (var run = Registry.CurrentUser.CreateSubKey(Key)) {
             if (enable) run.SetValue(Brand.Id, "\"" + Path.Combine(AppPaths.Install, Brand.Exe) + "\" --background");
             else if (run.GetValue(Brand.Id) != null) run.DeleteValue(Brand.Id);
         }
+    }
+}
+
+// The controlled computer runs the app with administrator rights, so the Vietnamese typing bridge can type into
+// elevated windows and remote actions such as Task Manager start elevated. Install.ps1 registers two scheduled
+// tasks with highest privileges: one at sign-in (--background) and one to open the window on demand. Starting the
+// app any other way on a host (Start menu, Run key of older versions) hands over to those tasks, so no UAC prompt.
+internal static class Elevation {
+    internal const string LogonTask = Brand.Id, OpenTask = Brand.Id + " Open";
+
+    internal static bool IsElevated {
+        get {
+            using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+    }
+
+    internal static bool Wanted { get { return AppPaths.Role == "host" || AppPaths.Role == "host-video"; } }
+
+    // Starts the matching task; false when the task is missing or did not start.
+    internal static bool Relaunch(bool background) {
+        return Schtasks("/Run /TN \"" + (background ? LogonTask : OpenTask) + "\"") == 0;
+    }
+
+    // Status column of the task ("Ready", "Running", "Disabled"), or null when it does not exist.
+    internal static string TaskState(string name) {
+        string output;
+        if (Schtasks("/Query /TN \"" + name + "\" /FO CSV /NH", out output) != 0) return null;
+        return output;
+    }
+
+    internal static int Schtasks(string arguments) { string ignored; return Schtasks(arguments, out ignored); }
+
+    private static int Schtasks(string arguments, out string output) {
+        output = "";
+        try {
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), arguments) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            using (var p = Process.Start(info)) {
+                output = p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                if (!p.WaitForExit(15000)) { p.Kill(); return -1; }
+                return p.ExitCode;
+            }
+        } catch (Exception) { return -1; }
     }
 }
 
