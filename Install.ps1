@@ -204,10 +204,10 @@ try {
     }
     Set-Content -LiteralPath (Join-Path $AppDir 'role.txt') -Value $Role -Encoding ASCII
     # Start in the tray at sign-in on every machine (clipboard needs both sides running); retire the 0.4.x entry.
-    # The controlled computer runs with administrator rights through two scheduled tasks (no UAC prompt):
+    # Both roles run with administrator rights through two scheduled tasks (no UAC prompt):
     # "<Id>" at sign-in in the tray and "<Id> Open" to open the window; the app hands over to them when started otherwise.
     $run='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    if($Role -eq 'host') {
+    if($Role) {
         $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
         $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
         $settings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew

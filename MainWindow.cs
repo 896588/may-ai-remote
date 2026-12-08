@@ -70,9 +70,7 @@ internal sealed class RemoteWindow : Form {
         ClientSize = new Size(Math.Min(Theme.Px(1000), area.Width * 9 / 10), Math.Min(Theme.Px(680), area.Height * 9 / 10));
         MinimumSize = new Size(Math.Min(Theme.Px(860), area.Width), Math.Min(Theme.Px(560), area.Height));
         StartPosition = FormStartPosition.CenterScreen;
-        AllowDrop = true;
-        DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-        DragDrop += (s, e) => SendFiles(e.Data.GetData(DataFormats.FileDrop) as string[]);
+        FileDropTarget.Attach(this, SendFiles);
         BuildUi();
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
 
@@ -354,10 +352,9 @@ internal sealed class RemoteWindow : Form {
         var page = Page();
         var drop = new Label {
             Text = L.T("transfer.drop"), AutoSize = false, Size = new Size(Theme.Px(620), Theme.Px(130)), TextAlign = ContentAlignment.MiddleCenter,
-            BorderStyle = BorderStyle.FixedSingle, AllowDrop = true, Margin = Theme.Pad(0, 0, 0, 10), Tag = "card"
+            BorderStyle = BorderStyle.FixedSingle, Margin = Theme.Pad(0, 0, 0, 10), Tag = "card"
         };
-        drop.DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
-        drop.DragDrop += (s, e) => SendFiles(e.Data.GetData(DataFormats.FileDrop) as string[]);
+        FileDropTarget.Attach(drop, SendFiles);
         page.Controls.Add(drop);
         var pickFiles = Theme.MakeButton(L.T("transfer.files"), "primary");
         pickFiles.Click += delegate { PickAndSend(false); };
