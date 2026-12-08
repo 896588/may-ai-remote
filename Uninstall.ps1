@@ -45,6 +45,7 @@ try {
         $_.Name -match ('^('+$Id+'|'+$LegacyId+') peer 100\.\d{1,3}\.\d{1,3}\.\d{1,3} (TCP|UDP)$')
     }
     if($rules){$rules | Remove-NetFirewallRule}
+    try { Get-ScheduledTask -TaskName $Id,"$Id Open" -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false } catch { }
     $startup='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
     if(Get-ItemProperty -LiteralPath $startup -Name $Id -ErrorAction SilentlyContinue){Remove-ItemProperty -LiteralPath $startup -Name $Id}
     $shortcut=Join-Path ([Environment]::GetFolderPath('Programs')) "$Name.lnk"

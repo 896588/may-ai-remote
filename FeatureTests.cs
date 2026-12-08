@@ -20,7 +20,51 @@ internal static class FeatureTests {
         Export(root);
         Actions();
         Stream();
+        Disconnect();
+        SessionCombos();
     }
+
+    // Ctrl+Alt+1 and Ctrl+Alt+Shift+Q are recognised from raw key events; repeats and key-ups are swallowed.
+    private static void SessionCombos() {
+        var t = new ComboTracker();
+        Check(t.Feed(0x31, false) == ComboTracker.None, "Plain 1 must pass.");
+        t.Feed(0x31, true);
+        t.Feed(0xA2, false); t.Feed(0xA4, false);
+        Check(t.Feed(0x31, false) == ComboTracker.Toggle, "Ctrl+Alt+1 not recognised.");
+        Check(t.Feed(0x31, false) == ComboTracker.Swallow, "Key repeat of Ctrl+Alt+1 must be swallowed.");
+        Check(t.Feed(0x31, true) == ComboTracker.Swallow, "Key-up of Ctrl+Alt+1 must be swallowed.");
+        Check(t.Feed(0x51, false) == ComboTracker.None, "Ctrl+Alt+Q must pass.");
+        t.Feed(0x51, true);
+        t.Feed(0xA1, false);
+        Check(t.Feed(0x51, false) == ComboTracker.Quit, "Ctrl+Alt+Shift+Q not recognised.");
+        Check(t.Feed(0x31, false) == ComboTracker.None, "Ctrl+Alt+Shift+1 must pass.");
+        Check(t.Feed(0x51, true) == ComboTracker.Swallow, "Key-up of Ctrl+Alt+Shift+Q must be swallowed.");
+        t.Feed(0xA2, true); t.Feed(0xA4, true); t.Feed(0xA1, true);
+        Check(t.Feed(0x51, false) == ComboTracker.None, "Released modifiers still counted.");
+    }
+
+    // "Ngắt phiên" must end the stream process: a window that honours WM_CLOSE exits by itself,
+    // a process that ignores it (or has no window) is killed.
+    private static void Disconnect() {
+        var quiet = new System.Diagnostics.ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        using (var p = System.Diagnostics.Process.Start(quiet)) {
+            string how = StreamStop.Stop(p, 500);
+            Check(how == "killed" && p.HasExited, "Disconnect did not kill a stream without windows: " + how);
+            Check(StreamStop.Stop(p, 500) == "gone", "Disconnect of an ended stream must be a no-op.");
+        }
+        string script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.ShowInTaskbar = $false; $f.Opacity = 0.01; [Windows.Forms.Application]::Run($f)";
+        var windowed = new System.Diagnostics.ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + script + "\"") { UseShellExecute = false, CreateNoWindow = true };
+        using (var p = System.Diagnostics.Process.Start(windowed)) {
+            DateTime until = DateTime.UtcNow.AddSeconds(20);
+            while (DateTime.UtcNow < until && !p.HasExited && !HasVisibleWindow(p.Id)) System.Threading.Thread.Sleep(100);
+            Check(HasVisibleWindow(p.Id), "Test window did not appear.");
+            string how = StreamStop.Stop(p, 8000);
+            Check(how == "closed" && p.HasExited, "Disconnect did not close a stream window politely: " + how);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    private static bool HasVisibleWindow(int id) { return StreamStop.Windows(id).Any(IsWindowVisible); }
 
     private static void Languages() {
         var vi = L.Load("vi");

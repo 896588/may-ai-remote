@@ -103,6 +103,11 @@ internal static class Program
 		try { Migration.Run(AppPaths.LegacyRoot, AppPaths.Root); }
 		catch (Exception ex) { AppLog.Write("Migration failed: " + ex.Message); }
 		bool background = args.Contains("--background") || args.Contains("--host-background");
+		if (Elevation.Wanted && !Elevation.IsElevated && Elevation.Relaunch(background))
+		{
+			AppLog.Write("Handed over to the administrator task (" + (background ? Elevation.LogonTask : Elevation.OpenTask) + ").");
+			return 0;
+		}
 		using (var wake = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\" + Brand.Id + ".Wake"))
 		{
 			bool createdNew;
@@ -156,26 +161,26 @@ internal sealed class SetupWindow : Form
 	{
 		Text = L.F("setup.title", Brand.Name);
 		Theme.Prepare(this);
-		ClientSize = new Size(620, 640);
+		ClientSize = new Size(Theme.Px(620), Theme.Px(640));
 		StartPosition = FormStartPosition.CenterScreen;
-		var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(26), AutoScroll = true };
+		var layout = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = Theme.Pad(26, 26, 26, 26), AutoScroll = true };
 		layout.Controls.Add(Theme.MakeLabel(Brand.Name, null, 21f, true));
 		layout.Controls.Add(Theme.MakeLabel(L.F("about.version", Brand.Version), "muted"));
 		bool legacy = Directory.Exists(AppPaths.LegacyRoot);
 		layout.Controls.Add(Theme.MakeLabel(legacy ? L.F("setup.migrate", Brand.LegacyName) : L.T("setup.hint"), "muted"));
 		var passwordHint = Theme.MakeLabel(PairingPassword.IsSet() ? L.T("setup.password.keep") : L.T("password.hint"), "muted");
-		passwordHint.MaximumSize = new Size(560, 0);
+		passwordHint.MaximumSize = new Size(Theme.Px(560), 0);
 		var passwordTitle = Theme.MakeLabel(L.T("password.title"), null, 0f, true);
-		passwordTitle.Margin = new Padding(0, 14, 0, 2);
+		passwordTitle.Margin = Theme.Pad(0, 14, 0, 2);
 		layout.Controls.Add(passwordTitle);
 		layout.Controls.Add(passwordHint);
 		layout.Controls.Add(password);
 		install = Theme.MakeButton(L.T("setup.install"), "primary");
-		install.Padding = new Padding(18, 6, 18, 6);
-		install.Margin = new Padding(0, 14, 0, 0);
+		install.Padding = Theme.Pad(18, 6, 18, 6);
+		install.Margin = Theme.Pad(0, 14, 0, 0);
 		layout.Controls.Add(install);
 		status = Theme.MakeLabel("", "muted");
-		status.Margin = new Padding(0, 12, 0, 0);
+		status.Margin = Theme.Pad(0, 12, 0, 0);
 		layout.Controls.Add(status);
 		Controls.Add(layout);
 		Theme.Apply(this);
